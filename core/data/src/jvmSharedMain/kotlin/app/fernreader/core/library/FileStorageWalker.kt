@@ -1,12 +1,13 @@
 package app.fernreader.core.library
 
+import app.fernreader.core.data.BookFormat
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
 
 /**
  * F-010/R-010: walks shared storage with java.io.File (never Files.walk, which aborts on the first unreadable
- * directory such as Android/data). Every file named *.epub in any case, in every folder including dot-folders,
+ * directory such as Android/data). Every file named *.epub or *.pdf (C-118) in any case, in every folder including dot-folders,
  * `.nomedia` folders and Android/media. Unreadable or vanished directories are skipped; symlink loops are cut by
  * remembering canonical directory paths. [firstDirs] (relative to [root]) are walked first because books usually
  * live there, so the first book shows up early (M0 S3).
@@ -92,7 +93,7 @@ class FileStorageWalker(
         val dirs = ArrayList<File>(); val books = ArrayList<File>()
         for (c in children) {
             if (c.isDirectory) dirs.add(c)
-            else if (c.name.endsWith(".epub", ignoreCase = true) && c.isFile) books.add(c)
+            else if (BookFormat.isBookName(c.name) && c.isFile) books.add(c)
         }
         return Listing(canonical, mtime, listedAt, dirs, books)
     }

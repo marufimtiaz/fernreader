@@ -2,7 +2,8 @@ package app.fernreader.core.epub.pkg
 
 import app.fernreader.core.epub.markup.XmlElement
 
-enum class FailReason { NOT_A_ZIP, DAMAGED_ARCHIVE, NO_PACKAGE, BROKEN_PACKAGE, NOTHING_READABLE }
+/** Why a scanned file is not in the library. The PDF_ ones are the scanner's for PDFs (C-118). */
+enum class FailReason { NOT_A_ZIP, DAMAGED_ARCHIVE, NO_PACKAGE, BROKEN_PACKAGE, NOTHING_READABLE, PDF_PASSWORD, PDF_DAMAGED }
 enum class WarningKind { MISSING_FILE, UNKNOWN_IDREF, DANGLING_COVER, PACKAGE_RECOVERED, OPF_FOUND_BY_SEARCH }
 data class PackageWarning(val kind: WarningKind, val detail: String)
 

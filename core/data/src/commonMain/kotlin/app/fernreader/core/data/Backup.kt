@@ -52,7 +52,7 @@ class Backup(
         val d = db.backupDao()
         val file = BackupFileV1(
             createdAt = clock.now(), app = appVersion,
-            books = d.books().map { BackupBook(it.id, it.identityKey, it.title, it.authors.split('\n').filter(String::isNotBlank), it.addedAt, it.lastOpenedAt, it.hidden, it.hiddenUpdatedAt, it.updatedAt, it.deleted, it.separateOf, it.separatePath, it.separateMtimeMs) },
+            books = d.books().map { BackupBook(it.id, it.identityKey, it.title, it.authors.split('\n').filter(String::isNotBlank), it.addedAt, it.lastOpenedAt, it.hidden, it.hiddenUpdatedAt, it.updatedAt, it.deleted, it.separateOf, it.separatePath, it.separateMtimeMs, it.format) },
             positions = d.positions(),
             bookmarks = d.bookmarks(),
             annotations = d.annotations(),
@@ -129,6 +129,7 @@ class Backup(
                         coverThumb = null, addedAt = b.addedAt, lastOpenedAt = b.lastOpenedAt, hidden = b.hidden, updatedAt = b.updatedAt,
                         deleted = true, hiddenUpdatedAt = b.hiddenUpdatedAt,
                         separateOf = b.separateOf, separatePath = b.separatePath, separateMtimeMs = b.separateMtimeMs,
+                        format = b.format,
                     ),
                 )
             }
@@ -246,6 +247,8 @@ data class BackupBook(
     val hidden: Boolean, val hiddenUpdatedAt: Long = 0, val updatedAt: Long, val deleted: Boolean,
     /** C-096; absent in older files, which have no separate copies. */
     val separateOf: String? = null, val separatePath: String? = null, val separateMtimeMs: Long? = null,
+    /** C-118; absent in older files, which hold EPUBs only. */
+    val format: String = BookFormat.EPUB,
 )
 
 /**

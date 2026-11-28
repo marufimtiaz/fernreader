@@ -173,6 +173,37 @@ class MigrationTest {
         migrated.close()
     }
 
+    /** C-118: version 10 adds `book.format`; every book from before is an EPUB, and everything else stays. */
+    @Test fun v9_to_v10_marks_every_book_an_epub_and_keeps_the_rest() {
+        val dbPath = Files.createTempDirectory("mig").resolve("m.db")
+        val helper = MigrationTestHelper(
+            schemaDirectoryPath = Path.of("schemas"), databasePath = dbPath,
+            driver = BundledSQLiteDriver(), databaseClass = AppDatabase::class,
+        )
+        helper.createDatabase(9).also {
+            insertM2Book(it)
+            it.execSQL("UPDATE book SET separateOf = 'k0', separatePath = '/sdcard/b.epub', separateMtimeMs = 9 WHERE id = 'b1'")
+            it.execSQL("INSERT INTO book_file (path, bookId, source, folder, size, mtimeMs, lastSeenScan) VALUES ('/sdcard/a.epub', 'b1', 'scan', '/sdcard', 10, 5, 7)")
+            it.execSQL("INSERT INTO annotation (id, bookId, cfi, spineIndex, text, chapter, color, style, note, createdAt, updatedAt, deleted) VALUES ('a1', 'b1', 'c', 1, 't', 'One', 'yellow', 'highlight', 'n', 1, 2, 0)")
+            it.execSQL("INSERT INTO book_pages (bookId, digest, version, source, pageCount, labels, starts, lengths) VALUES ('b1', 'd', 1, 'VIRTUAL', 1, NULL, '0.0', '10')")
+        }.close()
+        val migrated = helper.runMigrationsAndValidate(10)
+        migrated.prepare("SELECT format, identityKey, title, separateOf, separatePath, separateMtimeMs FROM book WHERE id = 'b1'").use {
+            assertEquals(true, it.step())
+            assertEquals(listOf("epub", "k", "WS Book", "k0", "/sdcard/b.epub"), (0..4).map(it::getText)); assertEquals(9L, it.getLong(5))
+        }
+        migrated.prepare("SELECT COUNT(*) FROM book_file WHERE bookId = 'b1'").use { assertEquals(true, it.step()); assertEquals(2L, it.getLong(0)) }
+        migrated.prepare("SELECT cfi FROM reading_position WHERE bookId = 'b1'").use { assertEquals(true, it.step()); assertEquals("epubcfi(/6/4!/4/2/1:0)", it.getText(0)) }
+        migrated.prepare("SELECT (SELECT note FROM annotation WHERE id = 'a1'), (SELECT pageCount FROM book_pages WHERE bookId = 'b1')").use {
+            assertEquals(true, it.step()); assertEquals("n", it.getText(0)); assertEquals(1L, it.getLong(1))
+        }
+        // A new PDF row stores its format.
+        migrated.execSQL("INSERT INTO book (id, identityKey, title, sortTitle, authors, sortAuthor, language, titleDirection, coverThumb, addedAt, lastOpenedAt, hidden, updatedAt, deleted, format) " +
+            "VALUES ('b2', 'p', 'Paper', 'paper', '', '', NULL, 'auto', NULL, 1, NULL, 0, 1, 0, 'pdf')")
+        migrated.prepare("SELECT format FROM book WHERE id = 'b2'").use { assertEquals(true, it.step()); assertEquals("pdf", it.getText(0)) }
+        migrated.close()
+    }
+
     companion object {
         /** A book as M2 recorded it after a picker open: identity from foliate, a content:// file row, a position. */
         fun insertM2Book(c: androidx.sqlite.SQLiteConnection, identityKey: String = "k", uri: String = "content://com.android.providers.downloads.documents/document/42") {

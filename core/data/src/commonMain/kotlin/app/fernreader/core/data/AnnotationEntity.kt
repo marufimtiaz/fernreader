@@ -113,7 +113,7 @@ interface AnnotationPort {
 }
 
 class AnnotationStore(private val db: AppDatabase, private val clock: HybridClock) : AnnotationPort {
-    private val comparator = compareBy<Annotation> { it.spineIndex }.thenBy(CfiOrder) { it.cfi }.thenBy { it.createdAt }
+    private val comparator = compareBy<Annotation> { it.spineIndex }.thenBy(LocatorOrder) { it.cfi }.thenBy { it.createdAt }
 
     override fun annotations(bookId: String): Flow<List<Annotation>> =
         db.annotationDao().live(bookId).map { rows -> rows.map { it.toDomain() }.sortedWith(comparator) }

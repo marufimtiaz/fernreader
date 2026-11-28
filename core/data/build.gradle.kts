@@ -21,6 +21,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":core:epub"))
+            implementation(project(":core:pdf")) // C-118: PdfMetadataReader, PdfIdentity, PdfLocatorOrder
             api(libs.room.runtime)
             implementation(libs.sqlite.bundled)
             implementation(libs.coroutines.core)
@@ -31,6 +32,7 @@ kotlin {
             implementation(libs.coroutines.test)
         }
         jvmTest.dependencies { implementation(libs.room.testing) }
+        jvmTest { kotlin.srcDir("../pdf/src/testFixtures/kotlin") } // TestPdfs: generated PDFs for the scanner tests
     }
 }
 

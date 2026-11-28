@@ -38,6 +38,12 @@ class FileWalkerTest {
         assertEquals("b.epub", names.first()); assertEquals(3, names.size)
     }
 
+    /** C-118: PDFs are found like EPUBs, in any case; other files are not. */
+    @Test fun pdfs_are_found_too() {
+        epub("Download/paper.pdf"); epub("Documents/Scan.PDF"); epub("Download/book.epub"); epub("Download/notes.pdf.txt"); epub("Download/pdf")
+        assertEquals(setOf("paper.pdf", "Scan.PDF", "book.epub"), walk().map { File(it.path).name }.toSet())
+    }
+
     @Test fun dot_folders_upper_case_and_unicode() {
         epub(".hidden/h.epub"); epub("Livres Été 2026/u.EPUB"); epub("plain.txt")
         assertEquals(setOf("h.epub", "u.EPUB"), walk().map { File(it.path).name }.toSet())

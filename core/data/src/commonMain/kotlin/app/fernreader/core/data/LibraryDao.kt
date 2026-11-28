@@ -123,7 +123,7 @@ abstract class LibraryDao {
                 BookEntity(
                     id = it, identityKey = s.identityKey, title = s.title, sortTitle = s.sortTitle, authors = s.authors,
                     sortAuthor = s.sortAuthor, language = s.language, titleDirection = s.titleDirection, coverThumb = null,
-                    addedAt = now, lastOpenedAt = null, hidden = false, updatedAt = now, deleted = false,
+                    addedAt = now, lastOpenedAt = null, hidden = false, updatedAt = now, deleted = false, format = s.format,
                 ),
             )
         }
@@ -266,7 +266,7 @@ abstract class LibraryDao {
     @Query("SELECT * FROM scan_failure ORDER BY folder, name") abstract fun failures(): Flow<List<ScanFailureEntity>>
     /** Books whose cover was never looked for, with a local file to read it from (`coverThumb` "" = none found). */
     @Query(
-        "SELECT b.id AS bookId, (SELECT f.path FROM book_file f WHERE f.bookId = b.id AND substr(f.path, 1, 1) = '/' ORDER BY f.source = 'scan' DESC LIMIT 1) AS path " +
+        "SELECT b.id AS bookId, (SELECT f.path FROM book_file f WHERE f.bookId = b.id AND substr(f.path, 1, 1) = '/' ORDER BY f.source = 'scan' DESC LIMIT 1) AS path, b.format AS format " +
             "FROM book b WHERE b.deleted = 0 AND b.coverThumb IS NULL AND path IS NOT NULL",
     )
     abstract suspend fun coverJobs(): List<CoverJob>
@@ -302,7 +302,8 @@ private const val LIBRARY_COLUMNS =
         "(SELECT GROUP_CONCAT(f.path, char(10)) FROM book_file f WHERE f.bookId = b.id) AS paths, " +
         "(SELECT GROUP_CONCAT(m.collectionId, char(10)) FROM collection_book m JOIN collection c ON c.id = m.collectionId " +
         "WHERE m.bookId = b.id AND m.deleted = 0 AND c.deleted = 0) AS collectionIds, " +
-        "(b.separateOf IS NOT NULL OR EXISTS (SELECT 1 FROM book s WHERE s.separateOf = b.identityKey AND s.deleted = 0)) AS split " +
+        "(b.separateOf IS NOT NULL OR EXISTS (SELECT 1 FROM book s WHERE s.separateOf = b.identityKey AND s.deleted = 0)) AS split, " +
+        "b.format AS format " +
         "FROM book b WHERE b.deleted = 0 AND EXISTS (SELECT 1 FROM book_file f WHERE f.bookId = b.id) "
 
 private const val LIBRARY_QUERY = LIBRARY_COLUMNS + "AND b.hidden = 0"
@@ -311,7 +312,7 @@ private const val HIDDEN_QUERY = LIBRARY_COLUMNS + "AND b.hidden = 1 ORDER BY b.
 data class LibraryRow(
     val id: String, val title: String, val authors: String, val titleDirection: String, val coverThumb: String?,
     val addedAt: Long, val lastOpenedAt: Long?, val sortTitle: String, val sortAuthor: String, val path: String, val paths: String,
-    val collectionIds: String?, val split: Boolean,
+    val collectionIds: String?, val split: Boolean, val format: String,
 )
 
-data class CoverJob(val bookId: String, val path: String)
+data class CoverJob(val bookId: String, val path: String, val format: String = BookFormat.EPUB)
