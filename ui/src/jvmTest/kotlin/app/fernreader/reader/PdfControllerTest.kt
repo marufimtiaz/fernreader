@@ -187,6 +187,50 @@ class PdfControllerTest {
         assertEquals(ToWeb.Close(), pdf.sent.last(), "the PDF closed")
     }
 
+    /**
+     * C-118 (6): the PDF view's settled selection (a `pdf:` range, possibly across pages) goes through the same menu path
+     * as EPUB: Highlight stores it (start page as the spine index, the outline entry of its own page as the chapter) and
+     * draws it in the PDF view; Copy copies the view's text; a tap on the mark opens the annotation sheet; the list is in
+     * page order.
+     */
+    @Test fun a_pdf_selection_is_highlighted_copied_listed_and_opened_like_an_epub_one() = runTest(dispatcher) {
+        val copied = mutableListOf<String>()
+        val store = app.fernreader.core.data.AnnotationStore(db, clock)
+        val c = ReaderController(
+            web, opener, library, CompletableDeferred(PositionWriter.create(db, clock, appScope)), scope, WebTexts("missing"),
+            closeScope = appScope, settingsStore = MemSettings(), search = search, pdfReader = pdf, annotations = store,
+            textActions = object : TextActions { override fun copy(text: String) { copied += text }; override fun share(text: String) = Unit },
+        )
+        c.open(ref); advanceUntilIdle(); pdf.events.emit(opened()); advanceUntilIdle()
+        pdf.events.emit(relocate(1)); pdf.events.emit(FromWeb.Painted(sessionId = SID)); advanceUntilIdle()
+        assertTrue(pdf.sent.any { it is ToWeb.SetAnnotations }, "the marks go to the PDF view once painted")
+        // Scroll mode: the indicator shows page 2 while the selection runs from page 4 onto page 5 ("Methods" starts on page 4).
+        pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "end of four\nstart of five", cfi = "pdf:p=3;c=500-4:12", sectionIndex = 3)); advanceUntilIdle()
+        pdf.sent.clear()
+        c.highlightSelection(); advanceUntilIdle()
+        assertEquals(ToWeb.ClearSelection(), pdf.sent.first(), "the view ends the selection")
+        val add = pdf.sent.filterIsInstance<ToWeb.AddAnnotation>().single()
+        assertEquals("pdf:p=3;c=500-4:12", add.cfi)
+        val a = store.annotations(library.knownBookId(ref)!!).first().single()
+        assertEquals("pdf:p=3;c=500-4:12", a.cfi); assertEquals(3, a.spineIndex)
+        assertEquals("Methods", a.chapter, "the selection's own page's outline entry")
+        assertEquals("end of four start of five", a.text)
+        assertEquals(listOf<ToWeb>(), web.sent.filterIsInstance<ToWeb.AddAnnotation>())
+        // An earlier one on page 1 lists first.
+        pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "intro", cfi = "pdf:p=0;c=3-8", sectionIndex = 0)); advanceUntilIdle()
+        c.underlineSelection(); advanceUntilIdle()
+        assertEquals(listOf("pdf:p=0;c=3-8", "pdf:p=3;c=500-4:12"), c.state.value.annotations.map { it.cfi })
+        assertEquals("Intro", c.state.value.annotations.first().chapter)
+        c.dismissHighlightPicker()
+        // Copy: the view's text, exactly.
+        pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "document", cfi = "pdf:p=2;c=10-23", sectionIndex = 2)); advanceUntilIdle()
+        c.copySelection(); advanceUntilIdle()
+        assertEquals(listOf("document"), copied)
+        // A tap on the mark in the view opens the sheet.
+        pdf.events.emit(FromWeb.AnnotationTapped(sessionId = SID, id = a.id)); advanceUntilIdle()
+        assertEquals(a.id, c.state.value.annotationSheet?.id)
+    }
+
     companion object {
         const val SID = "p-1"
         const val PAGES = 10

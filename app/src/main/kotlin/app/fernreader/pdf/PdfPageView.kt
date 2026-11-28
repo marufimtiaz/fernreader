@@ -81,6 +81,8 @@ class PdfPageView(context: Context) : View(context) {
         fun onPainted()
         /** C-118: a tap on a link of the page (instead of [onTap]): to a page of the document or an external URI. */
         fun onLink(link: PdfLink) {}
+        /** C-118 (6): a tap on the user's highlight or underline [id] (instead of [onTap]). */
+        fun onAnnotation(id: String) {}
     }
 
     var listener: Listener? = null
@@ -134,6 +136,66 @@ class PdfPageView(context: Context) : View(context) {
     private var linkJob: Job? = null
     /** The down time of a tap that followed a link: its double tap must not zoom. */
     private var linkTapDown = -1L
+
+    // ---- selection and highlights (C-118 part 5) ----
+    private val markRect = RectF()
+    private val marksHost = object : PdfMarksHost {
+        override val document: PdfDocument? get() = doc
+        override val singlePage: Boolean get() = mode == PdfMode.PAGES
+        override fun drawnPage(p: Int, out: RectF): Boolean {
+            val l = layout ?: return false
+            val (v, dx) = placement(l, p) ?: return false
+            val s = sizes.getOrNull(p) ?: return false
+            toView(l, p, PdfRect(0f, 0f, s.width, s.height), v, dx, out)
+            return out.right >= 0 && out.left <= width && out.bottom >= 0 && out.top <= height
+        }
+        override fun pageAt(x: Float, y: Float): PdfPagePoint? = pagePoint(x, y)
+        override fun nearPages(): Collection<Int> {
+            val shown = visible()
+            return shown.toList() + neighbours(shown) + listOfNotNull(slideTo.takeIf { it >= 0 })
+        }
+        override fun pageSize(p: Int): PdfSize? = sizes.getOrNull(p)
+        override fun fitScale(p: Int): Float {
+            val l = layout ?: return 1f
+            val s = sizes.getOrNull(p) ?: return 1f
+            return if (s.width > 0f) l.pageRect(p).width / s.width else 1f
+        }
+        override fun redraw() = invalidate()
+    }
+    /** The text selection and the user's highlights (ADR 0002 part 5). */
+    internal val marks = PdfMarks(this, marksHost)
+
+    /** The page under view point ([x], [y]) at rest, and the point in its PDF points (null while a page slides). */
+    private fun pagePoint(x: Float, y: Float): PdfPagePoint? {
+        val l = layout ?: return null
+        if (slideDx != 0f || slideTo >= 0) return null
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (p in visible()) {
+            val s = sizes.getOrNull(p) ?: continue
+            toView(l, p, PdfRect(0f, 0f, s.width, s.height), vp, 0f, markRect)
+            val d = if (y < markRect.top) markRect.top - y else if (y > markRect.bottom) y - markRect.bottom else 0f
+            if (d < bestDist) { bestDist = d; best = p }
+        }
+        if (best < 0) return null
+        val s = sizes[best]
+        toView(l, best, PdfRect(0f, 0f, s.width, s.height), vp, 0f, markRect)
+        if (markRect.width() <= 0f || markRect.height() <= 0f) return null
+        val px = ((x - markRect.left) / markRect.width() * s.width).coerceIn(0f, s.width)
+        val py = ((y - markRect.top) / markRect.height() * s.height).coerceIn(0f, s.height)
+        return PdfPagePoint(best, px.toDouble(), py.toDouble(), above = y < markRect.top, below = y > markRect.bottom)
+    }
+
+    /** Where page [p] is drawn now: the viewport and the horizontal shift, or null when it is not drawn. */
+    private fun placement(l: PdfLayout, p: Int): Pair<Viewport, Float>? {
+        if (mode == PdfMode.SCROLL) return if (p in visible()) vp to 0f else null
+        val sliding = slideDx != 0f || slideTo >= 0
+        return when {
+            p == page -> (if (sliding) FIT else vp) to slideDx
+            sliding && p == (if (slideTo >= 0) slideTo else neighbourFor(slideDx)) -> FIT to slideDx + slideSide(p - page) * width
+            else -> null
+        }
+    }
 
     // ---- gesture state ----
     private val density = resources.displayMetrics.density
@@ -208,10 +270,11 @@ class PdfPageView(context: Context) : View(context) {
         renders = 0; tileRenders = 0; renderedPages.clear()
         hitPage = -1; hitRects = emptyList()
         linkJob?.cancel(); linkJob = null; links.clear()
+        marks.clear()
         invalidate()
     }
 
-    fun destroy() { close(); scope.cancel() }
+    fun destroy() { close(); marks.destroy(); scope.cancel() }
 
     /** Pages or Scroll, the swipe direction and the turn animation; a mode change keeps the position. */
     fun applySettings(scroll: Boolean, rtl: Boolean, animated: Boolean) {
@@ -220,6 +283,7 @@ class PdfPageView(context: Context) : View(context) {
         val m = if (scroll) PdfMode.SCROLL else PdfMode.PAGES
         if (m == mode) return
         val at = position()
+        marks.tapEndsSelection() // a selection made for one mode does not carry over (Pages keeps it on one page)
         mode = m
         if (at != null) pendingPosition = at
         relayout()
@@ -597,6 +661,7 @@ class PdfPageView(context: Context) : View(context) {
                 else neighbourFor(slideDx)?.let { drawPage(canvas, l, it, FIT, slideDx + slideSide(it - page) * width) }
             } else drawPage(canvas, l, page, vp, 0f)
         } else for (p in visible()) drawPage(canvas, l, p, vp, 0f)
+        marks.draw(canvas)
         drawHit(canvas, l)
         val shownPage = if (mode == PdfMode.PAGES) page else currentPage()
         if (!painted && shownPage in cache) { painted = true; post { listener?.onPainted() } }
@@ -615,14 +680,7 @@ class PdfPageView(context: Context) : View(context) {
 
     private fun drawHit(c: Canvas, l: PdfLayout) {
         if (hitPage < 0 || hitRects.isEmpty()) return
-        val sliding = mode == PdfMode.PAGES && (slideDx != 0f || slideTo >= 0)
-        val (v, dx) = when {
-            mode == PdfMode.SCROLL -> vp to 0f
-            hitPage == page -> (if (sliding) FIT else vp) to slideDx
-            sliding && hitPage == (if (slideTo >= 0) slideTo else neighbourFor(slideDx)) -> FIT to slideDx + slideSide(hitPage - page) * width
-            else -> return
-        }
-        if (mode == PdfMode.SCROLL && hitPage !in visible()) return
+        val (v, dx) = placement(l, hitPage) ?: return
         val pad = hitPaint.strokeWidth
         for (r in hitRects) {
             toView(l, hitPage, r, v, dx, dst)
@@ -716,10 +774,12 @@ class PdfPageView(context: Context) : View(context) {
 
     /** At rest: tiles and neighbours render, the position is reported. */
     private fun settle() {
+        if (mode == PdfMode.PAGES && slideTo < 0) marks.pageShown(page)
         if (gestureActive()) return
         if (!PdfZoom.isZoomed(vp)) dropTiles() else trimTiles()
         schedule()
         loadLinks()
+        marks.settled()
         listener?.onSettled()
     }
 
@@ -729,8 +789,12 @@ class PdfPageView(context: Context) : View(context) {
         override fun onDown(e: MotionEvent) = true
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            // C-118 (6): with text selected, a tap only ends the selection (as in the EPUB reader).
+            if (marks.tapEndsSelection()) { linkTapDown = e.downTime; return true }
             // C-118: a link follows at once (as an EPUB link does); a tap anywhere else is a tap, links never widen.
             linkAt(e.x, e.y)?.let { link -> linkTapDown = e.downTime; listener?.onLink(link); return true }
+            // F-061: a tap on a highlight opens it; it neither turns the page nor shows the controls.
+            marks.annotationAt(e.x, e.y)?.let { id -> linkTapDown = e.downTime; listener?.onAnnotation(id); return true }
             val x = e.x / max(1, width)
             if (tapZones() && !PdfZoom.isZoomed(vp) && (x < TAP_EDGE || x > 1 - TAP_EDGE)) {
                 edgeTapDown = e.downTime
@@ -742,6 +806,12 @@ class PdfPageView(context: Context) : View(context) {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (e.downTime != edgeTapDown && e.downTime != linkTapDown) tap(e)
             return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            // C-118 (6): the word under the finger (nothing while the page moves or zooms)
+            if (scaling || dragging || slideAnim != null || flinging || zoomAnim != null) return
+            marks.longPress(e.x, e.y)
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
@@ -806,6 +876,7 @@ class PdfPageView(context: Context) : View(context) {
             val zoomed = PdfZoom.zoomAt(vp, vp.zoom * d.scaleFactor, d.focusX, d.focusY, c, width, height)
             vp = PdfZoom.pan(zoomed, lastFocusX - d.focusX, lastFocusY - d.focusY, c, width, height)
             lastFocusX = d.focusX; lastFocusY = d.focusY
+            marks.moving()
             invalidate()
             return true
         }
@@ -819,6 +890,16 @@ class PdfPageView(context: Context) : View(context) {
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (layout == null) return false
+        // C-118 (6): a handle drag, or the finger still down after a long press, belongs to the selection
+        if (marks.onTouch(ev)) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                gestures.onTouchEvent(cancel); cancel.recycle()
+                velocity?.recycle(); velocity = null
+                dragging = false; swiping = false
+            }
+            return true
+        }
         scaler.onTouchEvent(ev)
         if (!scaling) gestures.onTouchEvent(ev)
         val v = velocity ?: VelocityTracker.obtain().also { velocity = it }
@@ -857,6 +938,7 @@ class PdfPageView(context: Context) : View(context) {
         if (!dragging) {
             if (abs(ev.x - downX) < touchSlop && abs(ev.y - downY) < touchSlop) return
             dragging = true
+            marks.moving()
             if (slideAnim != null) finishSlide()
             swiping = mode == PdfMode.PAGES && !PdfZoom.isZoomed(vp)
         }

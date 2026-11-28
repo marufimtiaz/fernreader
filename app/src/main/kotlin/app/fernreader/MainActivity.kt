@@ -212,6 +212,9 @@ class MainActivity : ComponentActivity() {
                 SelectionAction.SHARE -> controller.shareSelection()
             }
         }
+        // C-118 (6): the PDF view's selection menu has the same items and actions
+        pdfReader.selectionLabels = reader.selectionLabels
+        pdfReader.selectionActions = reader.selectionActions
         val library = LibraryState(graph.library.libraryLive(graph.scans.state.map { it.found }), graph.library.failures(), graph.scans.state, graph.settings, graph.removal::remove, lifecycleScope,
             exists = { withContext(Dispatchers.IO) { java.io.File(it).exists() } }, ops = graph.library, folderView = graph.prefs.folderView)
         this.library = library

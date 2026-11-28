@@ -78,6 +78,19 @@ object PdfPageColors {
         return m
     }
 
+    /**
+     * C-118 (6) / F-061: the colour a user highlight or underline is drawn in over the page, as the EPUB reader draws it:
+     * the swatch colour [argb] itself (not run through the page's matrix, so yellow stays yellow on Dark and Black), at
+     * 0.3 opacity for a highlight (0.4 on the dark themes, reader.ts) and opaque for an underline, dimmed with the page
+     * by Extra dim (C-110: the frame's brightness filter covers the EPUB overlayer too).
+     */
+    fun mark(argb: Int, theme: String, dim: Double = 1.0, underline: Boolean = false): Int {
+        val f = if (dim.isNaN() || dim >= 1.0) 1.0 else dim.coerceAtLeast(DIM_MIN)
+        val alpha = if (underline) 255 else if (theme == "dark" || theme == "black") 102 else 77 // 0.4, 0.3
+        fun ch(shift: Int) = (((argb shr shift) and 0xFF) * f).roundToInt().coerceIn(0, 255)
+        return (alpha shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
     /** [a] after [b] (as ColorMatrix.setConcat(a, b)). */
     private fun concat(a: FloatArray, b: FloatArray): FloatArray {
         val out = FloatArray(20)

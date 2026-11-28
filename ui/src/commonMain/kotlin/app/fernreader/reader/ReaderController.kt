@@ -1064,7 +1064,8 @@ class ReaderController(
         val cfi = sel.cfi ?: return
         val color = _settings.value.highlightColor
         val st = _state.value
-        val chapter = chapterTitle(st.toc, st.currentTocHref, st.title)
+        val href = if (s.pdf) pdfChapterHref(st.toc, sel.sectionIndex) ?: st.currentTocHref else st.currentTocHref
+        val chapter = chapterTitle(st.toc, href, st.title)
         val spine = s.map.textToOriginal(TextPos(sel.sectionIndex, 0)).spineIndex
         scope.launch {
             try {
