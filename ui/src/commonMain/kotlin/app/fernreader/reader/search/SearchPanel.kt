@@ -106,7 +106,12 @@ fun SearchPanel(
                 FilterChip(selected = st.wholeWord, onClick = search::toggleWholeWord, label = { Text(Copy.wholeWords) })
                 if (st.submitted != null) Text(Copy.resultCount(st.total, st.capped, st.running), style = MaterialTheme.typography.labelLarge)
             }
-            if (st.submitted == null) Recent(st.history, onPick = search::submit, onClear = search::clearHistory)
+            if (st.noText) Text(
+                Copy.pdfNoSearchableText, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // A scanned PDF: its message replaces the invitation to type (a history it has stays listed).
+            if (st.submitted == null) { if (!st.noText || st.history.isNotEmpty()) Recent(st.history, onPick = search::submit, onClear = search::clearHistory) }
             else LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 items(rows, key = { if (it is ListRow.Hit) it.key else (it as ListRow.Header).key }) { row ->
                     when (row) {

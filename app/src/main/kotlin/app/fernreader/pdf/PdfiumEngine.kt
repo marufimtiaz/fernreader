@@ -141,8 +141,16 @@ class PdfiumEngine(
                 page(page).renderPageBitmap(bmp, -viewport.left, -viewport.top, viewport.drawWidth, viewport.drawHeight, true, false, Color.WHITE, Color.WHITE)
             }
 
-        override suspend fun text(page: Int): String = call {
-            page(page).openTextPage().use { t -> t.textPageCountChars().let { n -> if (n <= 0) "" else t.textPageGetText(0, n) ?: "" } }
+        override suspend fun text(page: Int, priority: PdfPriority?): String = engine.call(priority ?: this.priority) {
+            check(!closed) { "document closed" }
+            require(page in 0 until pageCount) { "page $page of $pageCount" }
+            val open = pages[page]
+            val p = open ?: doc.openPage(page) ?: throw IOException("page $page did not open")
+            try {
+                p.openTextPage().use { t -> t.textPageCountChars().let { n -> if (n <= 0) "" else t.textPageGetText(0, n) ?: "" } }
+            } finally {
+                if (open == null) p.close() // not one of the reader's pages: the LRU stays as it was
+            }
         }
 
         override suspend fun rects(page: Int, start: Int, end: Int): List<PdfRect> = call {
@@ -162,7 +170,8 @@ class PdfiumEngine(
         override suspend fun links(page: Int): List<PdfLink> = call {
             val p = page(page)
             val h = p.getPageHeightPoint().toFloat()
-            p.getPageLinks().map { PdfLink(toTopLeft(it.bounds, h), it.destPageIdx, it.uri) }
+            // The binding boxes FPDFLink_GetDest's page even when there is none (-1, a URI link): that is "no page" here.
+            p.getPageLinks().map { l -> PdfLink(toTopLeft(l.bounds, h), l.destPageIdx?.takeIf { it in 0 until pageCount }, l.uri?.takeIf { it.isNotBlank() }) }
         }
 
         override suspend fun releasePages() = call {

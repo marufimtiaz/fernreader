@@ -59,6 +59,12 @@ interface SearchPort {
     fun bookClosed(bookId: String) {}
     /** Hits in book order, in batches; the last update has `done = true`. Cancelling the collector stops the search. */
     fun search(bookId: String, digest: String, sessionId: String, query: app.fernreader.core.search.SearchQuery): Flow<app.fernreader.core.search.SearchUpdate>
+    /**
+     * C-118 (5): whether the open book has text to search. Emits false while it looks like it has none (a PDF whose
+     * first pages have no text layer, or whose finished index holds no text: a scanned PDF) and true once some text is
+     * known; nothing for a book that always has text (EPUB). Must not block; runs its work in the background.
+     */
+    fun textLayer(bookId: String, digest: String, sessionId: String): Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
 }
 
 /**

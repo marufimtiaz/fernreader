@@ -13,6 +13,7 @@ import app.fernreader.core.epub.zip.ZipError
 import app.fernreader.core.epub.zip.ZipFormatException
 import app.fernreader.core.epub.zip.ZipReader
 import app.fernreader.core.search.BookText
+import app.fernreader.core.search.PdfBookText
 import app.fernreader.core.search.ZipBookText
 import app.fernreader.core.data.BookFormat
 import app.fernreader.core.pdf.PdfDocument
@@ -175,6 +176,7 @@ class BookOpener(
     /** Under [lock]. Renders still queued behind it on the engine thread fail quietly (the view ignores them). */
     private suspend fun closePdf(b: PdfBook) {
         currentPdf = null
+        b.closed = true // an index build still reading it stops (BookUnavailableException) and resumes later
         try { b.document.close() } catch (e: Exception) { warn("closing ${b.ref.key} failed: $e") }
     }
 
@@ -210,7 +212,9 @@ class BookOpener(
      * session. Reads the package, so call it on an I/O thread. Later reads fail with BookUnavailableException when the
      * session is closed under the build (the index keeps what it has and resumes).
      */
-    fun bookText(sessionId: String): BookText? = current?.takeIf { it.id == sessionId }?.let { ZipBookText(it.zip) }
+    fun bookText(sessionId: String): BookText? =
+        pdfBook(sessionId)?.let { b -> PdfBookText(b.document) { !b.closed } } // C-118 (5): page = section, at background priority
+            ?: current?.takeIf { it.id == sessionId }?.let { ZipBookText(it.zip) }
 
     /** Current session becomes the warm one; the previous warm session is closed for good. */
     private fun retire(s: BookSession) {
@@ -258,7 +262,10 @@ fun interface PdfOpener {
  * ([identifier]: `pdf:` + the first `/ID` element, null without one; [title] and [authors] from the metadata, else the
  * file name).
  */
-class PdfBook(val id: String, val ref: SourceRef, val document: PdfDocument, val identifier: String?, val title: String, val authors: List<String>)
+class PdfBook(val id: String, val ref: SourceRef, val document: PdfDocument, val identifier: String?, val title: String, val authors: List<String>) {
+    /** Set when the opener closes [document]. */
+    @Volatile var closed = false
+}
 
 /** Where the PDF page view finds the open PDF of a session (the opener). */
 fun interface PdfBooks {

@@ -389,6 +389,8 @@ object Copy {
     const val noResults = "No results"
     const val recentSearches = "Recent searches"
     const val clearHistory = "Clear history"
+    /** C-118 (5): a PDF without a text layer (scanned). */
+    const val pdfNoSearchableText = "This PDF has no searchable text."
     const val noRecentSearches = "Type a word or phrase to look through the whole book. Your searches will be kept here."
     /** The count line: [capped] means the list stops at its limit; [running] with nothing found yet reads as waiting. */
     fun resultCount(total: Int, capped: Boolean, running: Boolean) = when {
