@@ -7,10 +7,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -67,7 +68,8 @@ fun ReaderTopBar(bookTitle: String, bookmarked: Boolean, a: ControlActions, modi
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 4.dp,
     ) {
-        Row(Modifier.statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // C-119: against the system bars' fixed size (shown or not), so the bar's height never follows their animation.
+        Row(Modifier.windowInsetsPadding(barInsets().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BarIcon(AppIcons.Back, Copy.back, onClick = a.back)
             Text(
                 bookTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
@@ -128,17 +130,20 @@ fun ReaderBottomBar(
     chapter: String?, pageLabel: String?, pageSpoken: String?, fraction: Double, a: ControlActions, modifier: Modifier = Modifier,
     /** C-083: tapping the page label opens "Go to page" (Book pages); null = not offered. */
     onPageLabel: (() -> Unit)? = null,
+    /** C-119: the bar is hidden and sliding out: the slider takes no input. */
+    leaving: Boolean = false,
 ) {
     var drag by remember { mutableStateOf<Float?>(null) }
-    // The bar going away mid-drag (Back, the controls hidden) is a cancelled drag: nothing seeks, the preview ends.
-    DisposableEffect(Unit) { onDispose { if (drag != null) a.cancelSeek() } }
+    // The bar going away mid-drag (Back, the controls hidden) is a cancelled drag: nothing seeks, the preview ends. When
+    // it starts going (C-119: not after its slide out), and when it leaves the composition.
+    DisposableEffect(leaving) { onDispose { if (drag != null) { drag = null; a.cancelSeek() } } }
     Surface(
         modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 4.dp,
     ) {
-        Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
+        Column(Modifier.windowInsetsPadding(barInsets().only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
             // 48 dp tall whether or not the page label is the Go to page button (no jump when a drag's preview replaces it).
             Row(Modifier.padding(end = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(chapter ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
@@ -152,8 +157,9 @@ fun ReaderBottomBar(
                 Slider(
                     // The slider also reports the value it is given when that changes (the page moved, a seek landed):
                     // only a value of the user's own is a drag.
-                    value = shown, onValueChange = { if (drag != null || it != shown) { drag = it; a.previewSeek(it.toDouble()) } },
-                    onValueChangeFinished = { drag?.let { a.seek(it.toDouble()) }; drag = null },
+                    value = shown, onValueChange = { if (!leaving && (drag != null || it != shown)) { drag = it; a.previewSeek(it.toDouble()) } },
+                    onValueChangeFinished = { if (!leaving) drag?.let { a.seek(it.toDouble()) }; drag = null },
+                    enabled = !leaving,
                     modifier = Modifier.weight(1f).semantics { contentDescription = Copy.seek },
                 )
                 BarIcon(AppIcons.Settings, Copy.readerSettings, onClick = a.settings)
