@@ -36,6 +36,13 @@ class LibraryRepositoryTest {
         assertEquals(listOf("Alice"), repo.library().first().map { it.title })
     }
 
+    /** C-118: a PDF first seen through an open (open-with, the picker) is listed as a PDF. */
+    @Test fun an_opened_pdf_keeps_its_format() = runTest {
+        repo.recordOpened(OpenedBookInfo("id-pdf", "Paper", emptyList(), SourceRef.Content("content://x/p.pdf"), 100, BookFormat.PDF))
+        repo.recordOpened(info("id-epub", SourceRef.Content("content://x/b.epub"), "Book"))
+        assertEquals(mapOf("Paper" to BookFormat.PDF, "Book" to BookFormat.EPUB), repo.library().first().associate { it.title to it.format })
+    }
+
     @Test fun same_identity_from_another_source_is_the_same_book() = runTest {
         val a = repo.recordOpened(info("id-1", SourceRef.File("/sdcard/a.epub")))
         val b = repo.recordOpened(info("id-1", SourceRef.Content("content://x/2")))
