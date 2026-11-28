@@ -12,6 +12,12 @@ import app.fernreader.core.epub.openFileSource
 import app.fernreader.core.epub.zip.ZipReader
 import app.fernreader.core.search.SearchIndexes
 import app.fernreader.core.search.ZipBookText
+import app.fernreader.core.search.PdfBookText
+import app.fernreader.core.pdf.PdfEngine
+import app.fernreader.core.pdf.PdfIdentity
+import app.fernreader.core.pdf.PdfOpenResult
+import app.fernreader.core.pdf.PdfPriority
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -28,7 +34,7 @@ class SearchIndexWorker(context: Context, params: WorkerParameters) : CoroutineW
             incomplete = graph.search::incomplete,
             filePath = graph.library::filePath,
             exists = { File(it).isFile },
-            finish = { id, path -> finishIndex(graph.search, id, path) },
+            finish = { id, path -> finishIndex(graph.search, graph.pdf, id, path) },
         ).run()
         return Result.success()
     }
@@ -47,16 +53,36 @@ class SearchIndexWorker(context: Context, params: WorkerParameters) : CoroutineW
 
 /**
  * Opens the book file, builds (or resumes, or after a changed file rebuilds: [SearchIndexes.ensureBuilt] compares the
- * central-directory digest) its index and waits until the build ends.
+ * central-directory digest, or for a PDF its content digest) its index and waits until the build ends. C-118 (5): a PDF
+ * is opened with the engine at background priority and indexed page by page ([PdfBookText]).
  */
-private suspend fun finishIndex(indexes: SearchIndexes, bookId: String, path: String) = withContext(kotlinx.coroutines.Dispatchers.IO) {
-    val zip = ZipReader.open(openFileSource(path))
+private suspend fun finishIndex(indexes: SearchIndexes, pdf: PdfEngine, bookId: String, path: String) = withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val src = openFileSource(path)
+    if (looksLikePdf(src)) {
+        val digest = try { PdfIdentity.parts(src).second } finally { src.close() }
+        val doc = when (val r = pdf.open(path, priority = PdfPriority.BACKGROUND)) {
+            is PdfOpenResult.Ok -> r.document
+            else -> throw IOException("pdf did not open: $r")
+        }
+        try {
+            indexes.ensureBuilt(bookId, digest) { PdfBookText(doc) }
+            awaitBuild(indexes, bookId)
+        } finally {
+            doc.close()
+        }
+        return@withContext
+    }
+    val zip = try { ZipReader.open(src) } catch (e: Exception) { src.close(); throw e }
     try {
         indexes.ensureBuilt(bookId, zip.centralDirectoryDigest) { ZipBookText(zip) }
-        indexes.progress(bookId).first { it.complete || !it.running }
+        awaitBuild(indexes, bookId)
     } finally {
         zip.close()
     }
+}
+
+private suspend fun awaitBuild(indexes: SearchIndexes, bookId: String) {
+    indexes.progress(bookId).first { it.complete || !it.running }
 }
 
 /**

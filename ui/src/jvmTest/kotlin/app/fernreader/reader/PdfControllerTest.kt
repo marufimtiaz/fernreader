@@ -111,7 +111,7 @@ class PdfControllerTest {
         assertEquals(toc, c.state.value.toc)
         pdf.events.emit(relocate(0)); pdf.events.emit(FromWeb.Painted(sessionId = SID)); advanceUntilIdle()
         assertFalse(c.state.value.loading)
-        assertEquals(emptyList(), search.ensured, "PDF search is part 5: no EPUB index build for a PDF")
+        assertEquals(listOf(SID), search.ensured, "C-118 (5): a PDF's index starts after the open, as an EPUB's does")
     }
 
     @Test fun the_position_is_stored_as_a_pdf_locator_and_sent_back_on_reopen() = runTest(dispatcher) {

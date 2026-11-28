@@ -31,7 +31,7 @@ class BookOpenerPdfTest {
         override suspend fun pageSizes() = List(pageCount) { PdfSize(300f, 400f) }
         override suspend fun outline() = emptyList<PdfOutlineItem>()
         override suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport, priority: PdfPriority?) = Unit
-        override suspend fun text(page: Int) = ""
+        override suspend fun text(page: Int, priority: app.fernreader.core.pdf.PdfPriority?) = ""
         override suspend fun rects(page: Int, start: Int, end: Int) = emptyList<PdfRect>()
         override suspend fun charAt(page: Int, x: Double, y: Double, tolerance: Double) = -1
         override suspend fun links(page: Int) = emptyList<PdfLink>()
@@ -64,9 +64,14 @@ class BookOpenerPdfTest {
         assertEquals(listOf("A. Writer"), book.authors)
         assertEquals(4, o.bookPages(r.sessionId, fixedLayout = true)!!.pages.count)
         assertNull(o.sectionStats(r.sessionId))
-        assertNull(o.bookText(r.sessionId)) // PDF search is part 5
+        // C-118 (5): the search index reads the PDF's pages as its sections
+        val text = o.bookText(r.sessionId)!!
+        assertTrue(text is app.fernreader.core.search.PdfBookText)
+        assertEquals(4, text.sectionCount)
         o.close(r.sessionId)
         assertTrue(doc.closed)
+        // a build still reading it stops (and resumes later), as for a closed EPUB session
+        org.junit.Assert.assertThrows(app.fernreader.core.search.BookUnavailableException::class.java) { text.section(0) }
         assertNull(o.pdfBook(r.sessionId))
     }
 

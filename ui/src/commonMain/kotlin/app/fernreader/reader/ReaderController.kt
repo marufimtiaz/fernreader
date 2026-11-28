@@ -490,7 +490,10 @@ class ReaderController(
             }
             // The search index starts last, so its text pass never competes with the first page or the stats (5.1).
             try {
-                if (session === s && !s.pdf) search?.ensureIndex(id, s.cdDigest, s.id) // C-118: PDF search is part 5
+                if (session === s) {
+                    search?.ensureIndex(id, s.cdDigest, s.id) // C-118 (5): a PDF's pages too, the same way
+                    searcher.watchTextLayer() // a scanned PDF says it has no searchable text
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -227,6 +227,29 @@ small changes. The fixed-layout path from C-087 already makes book pages = the b
   "no searchable text" in `SearchPanel` (new copy).
 - Tests: unit tests for `PdfBookText` offsets; jump-to-match on the device.
 
+As built (v1.3-pdf4):
+
+- `PdfBookText` lives in core:search (which now depends on core:pdf). A page's text keeps PDFium's length: control
+  characters other than line breaks and the non-characters U+FFFE/U+FFFF become spaces, nothing is removed. One index
+  row per page (cut after a line break when a page is over `TextExtractor.MAX_SEGMENT`); a blank page has no row.
+  `PdfDocument.text` takes a priority: the index reads at background priority, and a page the reader does not have
+  open is opened for that call only, so indexing never evicts the reader's open pages.
+- The build starts as an EPUB's does: after the open's other work, and again from any search (`ensureIndex`); a search
+  before it is complete waits for each committed page (the same `SearchIndexes.search` path). A PDF closed mid-build is
+  finished by `SearchIndexWorker` (idle and charging), which opens PDFs with the engine at background priority.
+- No text: `SearchPort.textLayer` (only PDFs answer). Text in the index, or in the first five pages (probe), is text;
+  otherwise the panel says "This PDF has no searchable text." until a text page turns up, for good once the finished
+  index holds no row.
+- The hit is an orange outline (the EPUB reader's colour and width), not coloured by the theme. As for EPUB it stays
+  until the next hit or the book closes (a turn does not clear it; `clearSearchHighlight` does). Pages mode turns to the
+  hit's page fitted, or keeps the zoom when the reader is zoomed; Scroll mode keeps the zoom; either way the view moves
+  to centre the hit only when it is not wholly on screen (`PdfHitView`). The view does not zoom in to a hit.
+- Links: the page's links are read once per page when it comes to rest. A tap within 2 dp of a link's box follows it
+  at once (no double-tap wait); elsewhere a tap is a tap. Internal: the position goes on the followed-links history
+  (`history`, `back`) as for EPUB links. External: `externalLink`, so "Confirm external links" applies. A link the
+  binding reports with page -1 has no page (URI links).
+- Not done: a word hyphenated across a line break is not found as one word (PDFium's text keeps the hyphen and break).
+
 ### Part 5: Selection and highlights
 
 - Long-press → `charAt` → expand to the word. Handles (native drawables) drag by `charAt`. The selection menu

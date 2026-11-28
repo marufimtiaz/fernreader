@@ -50,8 +50,13 @@ interface PdfDocument {
      */
     suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport, priority: PdfPriority? = null)
 
-    /** The page's text; char indices into it are what [rects], [charAt] and the `pdf:` range locator use. */
-    suspend fun text(page: Int): String
+    /**
+     * The page's text; char indices into it are what [rects], [charAt] and the `pdf:` range locator use (one UTF-16 unit
+     * per char index, line breaks PDFium generates included). [priority] overrides the document's for this call (the
+     * search index reads every page at [PdfPriority.BACKGROUND], C-113 b), and a page the reader does not have open is
+     * opened for this call only, so reading the whole document never pushes the reader's pages out.
+     */
+    suspend fun text(page: Int, priority: PdfPriority? = null): String
     /** Rects covering chars [start, end) of [page]. */
     suspend fun rects(page: Int, start: Int, end: Int): List<PdfRect>
     /** The char index at ([x], [y]) on [page], within [tolerance] points; -1 when there is none. */

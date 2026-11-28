@@ -146,6 +146,21 @@ class SearchIndexes(
         }
     }.flowOn(queries)
 
+    /**
+     * C-118 (5): whether [bookId]'s index (for the file with [digest]) holds any text so far; null when there is no such
+     * index yet. A complete index without text is a book with nothing to search (a scanned PDF). Runs on [queries].
+     */
+    suspend fun hasText(bookId: String, digest: String): Boolean? = kotlinx.coroutines.withContext(queries) {
+        val reader = try { SearchIndex.openReader(pathOf(bookId), digest) } catch (e: SQLiteException) { null } ?: return@withContext null
+        try {
+            reader.prepare("SELECT 1 FROM seg LIMIT 1").use { it.step() }
+        } catch (e: SQLiteException) {
+            null
+        } finally {
+            reader.close()
+        }
+    }
+
     /** Cancels a running build of [bookId] and removes its index. */
     suspend fun delete(bookId: String) {
         val job = synchronized(lock) { deleting += bookId; builds[bookId] }

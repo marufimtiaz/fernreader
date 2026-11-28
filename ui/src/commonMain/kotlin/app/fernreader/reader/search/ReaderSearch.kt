@@ -36,6 +36,8 @@ data class SearchState(
     val submitted: String? = null,
     val history: List<String> = emptyList(),
     val runId: Int = 0,
+    /** C-118 (5): the open book has no searchable text (a scanned PDF); the panel says so. */
+    val noText: Boolean = false,
 )
 
 /**
@@ -58,6 +60,7 @@ class ReaderSearch(
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state
     private var job: Job? = null
+    private var textJob: Job? = null
     /** A query submitted before the book's id was known: runs from [bookKnown]. */
     private var pending: String? = null
     private var firstReported = 0
@@ -130,9 +133,29 @@ class ReaderSearch(
         scope.launch { guarded("clearing search history") { history?.clear(id) } }
     }
 
+    /**
+     * C-118 (5): follows whether the open book has text to search ([SearchPort.textLayer]); called once its index has
+     * been started. Ends with [reset].
+     */
+    fun watchTextLayer() {
+        val ref = book() ?: return
+        val p = port ?: return
+        textJob?.cancel()
+        textJob = scope.launch {
+            try {
+                p.textLayer(ref.bookId, ref.digest, ref.sessionId).collect { has -> _state.update { it.copy(noText = !has) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                println("ReaderSearch: text layer check failed: $e")
+            }
+        }
+    }
+
     /** A different book opened (or this one closed): nothing carries over. */
     fun reset() {
         job?.cancel(); job = null; pending = null
+        textJob?.cancel(); textJob = null
         firstReported = 0; doneReported = 0; lastShownRun = 0; scrollIndex = 0; scrollOffset = 0; clears++
         _state.value = SearchState()
     }

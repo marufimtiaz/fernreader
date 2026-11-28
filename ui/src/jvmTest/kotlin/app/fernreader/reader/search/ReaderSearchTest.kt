@@ -35,6 +35,8 @@ class ReaderSearchTest {
         val ensured = mutableListOf<Triple<String, String, String>>()
         val searches = mutableListOf<SearchQuery>()
         var script: (SearchQuery) -> Flow<SearchUpdate> = { flow { emit(SearchUpdate(emptyList(), 0, false, true)) } }
+        var textLayer: Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
+        override fun textLayer(bookId: String, digest: String, sessionId: String): Flow<Boolean> = textLayer
         override fun ensureIndex(bookId: String, digest: String, sessionId: String) { ensured += Triple(bookId, digest, sessionId) }
         override fun search(bookId: String, digest: String, sessionId: String, query: SearchQuery): Flow<SearchUpdate> {
             searches += query
@@ -260,5 +262,28 @@ class ReaderSearchTest {
         assertTrue(s.shownRun(s.state.value.runId))
         assertEquals(0, s.scrollIndex)
         assertEquals(0, s.scrollOffset)
+    }
+
+    @Test fun a_book_without_text_says_so_until_text_is_found_and_reset_clears_it() = runTest(dispatcher) {
+        val layer = MutableSharedFlow<Boolean>()
+        port.textLayer = layer
+        val s = search()
+        s.watchTextLayer(); advanceUntilIdle()
+        assertFalse(s.state.value.noText) // unknown: nothing said
+        layer.emit(false); advanceUntilIdle()
+        assertTrue(s.state.value.noText)
+        layer.emit(true); advanceUntilIdle()
+        assertFalse(s.state.value.noText)
+        layer.emit(false); advanceUntilIdle()
+        s.reset(); advanceUntilIdle()
+        assertFalse(s.state.value.noText)
+        layer.emit(false); advanceUntilIdle()
+        assertFalse(s.state.value.noText, "reset stopped watching")
+    }
+
+    @Test fun an_epub_never_says_it_has_no_text() = runTest(dispatcher) {
+        val s = search()
+        s.watchTextLayer(); advanceUntilIdle()
+        assertFalse(s.state.value.noText)
     }
 }
