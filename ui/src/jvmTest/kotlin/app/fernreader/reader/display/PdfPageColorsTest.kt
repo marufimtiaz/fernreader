@@ -74,4 +74,17 @@ class PdfPageColorsTest {
         assertEquals("#FBFAF7", hex(PdfPageColors.surround("light")))
         for (t in listOf("dark", "black", "warm")) for (d in listOf(1.0, 0.4)) assertEquals(of(t, white, d), hex(PdfPageColors.surround(t, d)), "$t $d")
     }
+    /** C-118 (6): highlights keep their swatch colour on every theme (not inverted), 0.3 / 0.4 opacity as in EPUB, dimmed with the page. */
+    @Test fun highlight_colours_stay_recognizable_on_dark_themes_and_dim_with_the_page() {
+        val yellow = 0xFFFDD835.toInt()
+        assertEquals(0x4DFDD835, PdfPageColors.mark(yellow, "light"))
+        assertEquals(0x4DFDD835, PdfPageColors.mark(yellow, "warm"))
+        assertEquals(0x66FDD835, PdfPageColors.mark(yellow, "dark"), "the same hue, a little stronger")
+        assertEquals(0x66FDD835, PdfPageColors.mark(yellow, "black"))
+        assertEquals(0xFFFDD835.toInt(), PdfPageColors.mark(yellow, "dark", underline = true), "underlines are opaque")
+        val dimmed = PdfPageColors.mark(yellow, "dark", 0.5)
+        assertEquals(0x66, dimmed ushr 24)
+        assertEquals("#7F6C1B", hex(dimmed or (0xFF shl 24))) // FD D8 35 x 0.5
+        assertEquals(PdfPageColors.mark(yellow, "light", 0.15), PdfPageColors.mark(yellow, "light", 0.01), "the strongest dim is 15 %")
+    }
 }

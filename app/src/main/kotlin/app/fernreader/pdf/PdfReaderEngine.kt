@@ -46,7 +46,11 @@ import kotlinx.coroutines.launch
  *   closes, as the EPUB reader's does. A hit whose chars have no rects is `hit_not_found`, as for EPUB.
  * - Links (F-042/F-044): a tap on an internal link puts the position on the followed-links history (`history`) and
  *   goes to its page; `back` returns there. An external link goes to the app as `externalLink` (it confirms and opens).
- * - Selection and annotations are part 5: ignored.
+ * - Selection and highlights (C-118 (6), part 5, [PdfMarks]): a long press selects the word, handles extend it (across
+ *   page breaks in Scroll mode); the settled selection goes out as `selection` with its `pdf:` range as the CFI, its
+ *   start page as the section and its copy text (hyphenated words joined), so the controller's menu actions, store and
+ *   list work unchanged. `setAnnotations`/`addAnnotation`/`removeAnnotation` draw the user's marks; a tap on one is
+ *   `annotationTapped`; `clearSelection` ends the selection. The menu's items go to [selectionActions].
  *
  * Every `relocate` carries the position (`pdf:p=..;z=..;x=..;y=..`, [PdfPositions]) as its CFI and the page as its
  * section, so the controller stores it like an EPUB position (C-108 (e): the writer stores at most every 5 s and on
@@ -69,6 +73,14 @@ class PdfReaderEngine(
 
     val view: PdfPageView = PdfPageView(context).also { it.tapZones = tapZones; it.saving = saving }
 
+    /** F-060: the selection menu's items (the controller's actions, as for the WebView) and their titles. */
+    var selectionActions: app.fernreader.reader.SelectionActionHandler?
+        get() = view.marks.actions
+        set(v) { view.marks.actions = v }
+    var selectionLabels: (app.fernreader.reader.SelectionAction) -> CharSequence
+        get() = view.marks.labels
+        set(v) { view.marks.labels = v }
+
     private var sessionId: String? = null
     private var openJob: Job? = null
     private var toc: List<TocItem> = emptyList()
@@ -85,10 +97,18 @@ class PdfReaderEngine(
     private var hitJob: Job? = null
 
     init {
+        view.marks.listener = object : PdfMarks.Listener {
+            override fun onSelection(range: PdfLocator.Range?, text: String) {
+                val sid = sessionId ?: return
+                _events.emit(if (range == null) FromWeb.Selection(sessionId = sid) else FromWeb.Selection(sessionId = sid, text = text, cfi = range.toString(), sectionIndex = range.page))
+            }
+            override fun onAnnotation(id: String) = Unit // taps come through the view's listener
+        }
         view.listener = object : PdfPageView.Listener {
             override fun onTap(x: Double, y: Double) { sessionId?.let { _events.emit(FromWeb.Tap(sessionId = it, x = x, y = y)) } }
             override fun onSettled() = relocate()
             override fun onLink(link: app.fernreader.core.pdf.PdfLink) = followLink(link)
+            override fun onAnnotation(id: String) { sessionId?.let { _events.emit(FromWeb.AnnotationTapped(sessionId = it, id = id)) } }
             override fun onPainted() {
                 val sid = sessionId ?: return
                 Probe.ev("pdf_painted", "ms=${android.os.SystemClock.uptimeMillis() - openAt}")
@@ -121,7 +141,12 @@ class PdfReaderEngine(
                     _events.emit(FromWeb.TextOffsets(sessionId = m.sessionId, id = m.id, offsets = m.cfis.map { c -> PdfLocator.parse(c)?.let { listOf(it.page, 0) } ?: listOf(-1, -1) }))
                 }
                 is ToWeb.Ping -> _events.emit(FromWeb.Pong(id = m.id))
-                // C-118 part 5 (selection, highlights) and EPUB-only messages: nothing to do.
+                // C-118 (6): the user's marks and the selection
+                is ToWeb.SetAnnotations -> if (m.sessionId == sessionId) view.marks.setAll(m.items)
+                is ToWeb.AddAnnotation -> if (m.sessionId == sessionId) view.marks.put(m.id, m.cfi, m.color, m.style)
+                is ToWeb.RemoveAnnotation -> if (m.sessionId == sessionId) view.marks.remove(m.id)
+                is ToWeb.ClearSelection -> view.marks.clearSelection()
+                // EPUB-only messages: nothing to do.
                 else -> Unit
             }
         } catch (e: Exception) { // never let a message crash the app (R-002)
@@ -178,6 +203,7 @@ class PdfReaderEngine(
     private fun apply(s: WebSettings) {
         view.applySettings(scroll = s.flow == "scrolled", rtl = s.swipeDirection == "rtl", animated = s.pageAnimation != "none")
         view.setColors(PdfPageColors.matrix(s.theme, s.dim), PdfPageColors.surround(s.theme, s.dim))
+        view.marks.setLook(s.theme, s.dim)
     }
 
     /** C-113: the activity stopped ([foreground] false) or started again: the view does no work in between. Main thread. */
@@ -195,7 +221,10 @@ class PdfReaderEngine(
         }
     }
 
-    /** C-118 (5): a search hit: its rects, then the page with the hit outlined (or the page and `hit_not_found`). */
+    /**
+     * C-118 (5): a search hit: its rects, then the page with the hit outlined (or the page and `hit_not_found`). The hit's
+     * offsets are the index's ([PdfText.forIndex]: a hyphenated word whole), mapped back to the page's chars here.
+     */
     private fun goToText(m: ToWeb.GoToText) {
         val sid = sessionId ?: return
         val doc = books.pdfBook(sid)?.document ?: return
@@ -205,7 +234,10 @@ class PdfReaderEngine(
         if (page !in 0 until view.pageCount) { notFound(sid); return }
         hitJob = scope.launch {
             val rects = try {
-                if (m.length > 0 && m.offset >= 0) doc.rects(page, m.offset, m.offset + m.length) else emptyList()
+                if (m.length > 0 && m.offset >= 0) {
+                    val x = app.fernreader.core.pdf.PdfText.forIndex(doc.text(page))
+                    doc.rects(page, x.rawStart(m.offset), x.rawEnd(m.offset + m.length))
+                } else emptyList()
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("EPR", "pdf: hit rects failed: $e"); emptyList() }
             if (sessionId != sid) return@launch
             if (rects.isEmpty()) { view.goToPage(page); notFound(sid) } else view.showHit(page, rects)

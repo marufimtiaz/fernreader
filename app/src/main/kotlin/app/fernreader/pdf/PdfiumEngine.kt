@@ -157,7 +157,10 @@ class PdfiumEngine(
             val p = page(page)
             val h = p.getPageHeightPoint().toFloat()
             p.openTextPage().use { t ->
-                val n = t.textPageCountRects(start, end - start)
+                // an end past the page's text (a highlight running on to the next page) stops at its last char
+                val e = minOf(end, t.textPageCountChars())
+                if (e <= start) return@use emptyList()
+                val n = t.textPageCountRects(start, e - start)
                 (0 until n).mapNotNull { k -> t.textPageGetRect(k)?.let { toTopLeft(it, h) } }
             }
         }

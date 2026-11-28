@@ -57,7 +57,7 @@ interface PdfDocument {
      * opened for this call only, so reading the whole document never pushes the reader's pages out.
      */
     suspend fun text(page: Int, priority: PdfPriority? = null): String
-    /** Rects covering chars [start, end) of [page]. */
+    /** Rects covering chars [start, end) of [page], in text order; an [end] past the page's text stops at its end. */
     suspend fun rects(page: Int, start: Int, end: Int): List<PdfRect>
     /** The char index at ([x], [y]) on [page], within [tolerance] points; -1 when there is none. */
     suspend fun charAt(page: Int, x: Double, y: Double, tolerance: Double = 5.0): Int
