@@ -61,6 +61,8 @@ fun ReaderSheet(
     brightness: app.fernreader.reader.display.ScreenBrightness = app.fernreader.reader.display.ScreenBrightness.Unknown,
     /** C-116: Battery Saver applies now; the settings it overrides are greyed out with a line saying why. */
     saving: Boolean = false,
+    /** C-118 (4): a PDF is open: the settings for flowing text are not shown. */
+    pdf: Boolean = false,
 ) {
     val tabs = ReaderSheetTab.entries
     val pager = rememberPagerState(initialPage = s.sheetTab.ordinal) { tabs.size }
@@ -89,7 +91,7 @@ fun ReaderSheet(
             }
             HorizontalPager(pager, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                 when (tabs[page]) {
-                    ReaderSheetTab.DISPLAY -> DisplayTab(s, fonts, onChange, displayScroll, landscape, brightness, saving)
+                    ReaderSheetTab.DISPLAY -> DisplayTab(s, fonts, onChange, displayScroll, landscape, brightness, saving, pdf)
                     ReaderSheetTab.GENERAL -> GeneralTab(s, onChange, generalScroll, saving)
                 }
             }

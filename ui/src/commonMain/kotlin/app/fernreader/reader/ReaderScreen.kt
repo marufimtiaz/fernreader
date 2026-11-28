@@ -128,7 +128,7 @@ fun ReaderScreen(
         }
         if (s.sheetVisible && s.error == null) {
             LaunchedEffect(Unit) { withFrameNanos { }; probe.ev("display_shown", "") }
-            ReaderSheet(settings, fonts, onChange = c::updateSettings, onTab = c::selectSheetTab, modifier = Modifier.align(Alignment.BottomCenter), landscape = landscape, brightness = c.screenBrightness, saving = saving)
+            ReaderSheet(settings, fonts, onChange = c::updateSettings, onTab = c::selectSheetTab, modifier = Modifier.align(Alignment.BottomCenter), landscape = landscape, brightness = c.screenBrightness, saving = saving, pdf = s.pdf)
         }
         // The panel is got ready ahead while the reader stands still with a book shown: what it would show is the key.
         val prepare = if (s.open && !s.loading && s.error == null) listOf(s.toc, s.currentTocHref, s.title, s.contentsTab) else null

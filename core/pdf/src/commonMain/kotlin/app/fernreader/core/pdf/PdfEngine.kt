@@ -58,6 +58,9 @@ interface PdfDocument {
     suspend fun charAt(page: Int, x: Double, y: Double, tolerance: Double = 5.0): Int
     suspend fun links(page: Int): List<PdfLink>
 
+    /** C-113: closes the pages kept open for speed (memory is short in the background); the next call reopens them. */
+    suspend fun releasePages() {}
+
     suspend fun close()
 }
 

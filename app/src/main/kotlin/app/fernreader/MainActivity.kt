@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
         // Decided before the first frame, so neither screen flashes (F-001).
         nav = Navigator(if (access.granted()) Route.Library else Route.Onboarding)
         reader = ReaderEngine(this, graph.server)
-        pdfReader = app.fernreader.pdf.PdfReaderEngine(this, graph.opener, tapZones = { controller.settings.value.tapZones })
+        pdfReader = app.fernreader.pdf.PdfReaderEngine(this, graph.opener, tapZones = { controller.settings.value.tapZones }, saving = { controller.batterySaving.value })
         controller = ReaderController(
             reader, graph.opener, graph.library, graph.positions, lifecycleScope, WebTexts(Copy.missingPart, Copy.nextChapter, Copy.previousChapter, Copy.nextChapterUntitled, Copy.previousChapterUntitled), probe,
             settingsStore = graph.settings,
@@ -606,6 +606,7 @@ class MainActivity : ComponentActivity() {
             android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         readPowerSave()
         reader.setForeground(true) // C-113 (a)
+        pdfReader.setForeground(true)
     }
 
     override fun onResume() {
@@ -642,7 +643,15 @@ class MainActivity : ComponentActivity() {
         // C-113 (a): the reader page does no work in the background. After the flushes above, which use only what the
         // controller already holds (the last position, the open note), never the page.
         reader.setForeground(false)
+        pdfReader.setForeground(false) // C-113 for PDFs: no render, prefetch or animation; the engine goes idle
         super.onStop()
+    }
+
+    /** C-113 / ADR 0002: short of memory in the background: the PDF view keeps only the visible page. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION") // the levels still arrive; BACKGROUND and above: the app is in the background and memory is short
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::pdfReader.isInitialized) pdfReader.trimMemory()
     }
 
     override fun onDestroy() {

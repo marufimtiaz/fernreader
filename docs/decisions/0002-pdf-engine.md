@@ -205,6 +205,14 @@ small changes. The fixed-layout path from C-087 already makes book pages = the b
   `onTrimMemory`.
 - Measure with `tools/power` as in `docs/power-audit.md`: a still page draws 0 frames, and a turn costs one render
   (~12 ms on the emulator).
+- As built: `PdfPageColors` (ui) composes theme and dim into one 4x5 matrix. Dark and Black invert lightness and keep
+  hues (plain inversion, then a 180° hue rotation, folded into the same matrix), then map black..white onto the theme's
+  paper..text; Black paper is exactly #000. Plain and hue-keeping inversion are the same filter with other numbers, so
+  their draw cost is identical; filter vs none measured no difference in drag frames on the emulator (p50/p90 16 ms
+  both). A theme or dim change redraws once with no render. Battery Saver prefetches only the next page. In the
+  background the view cancels its render and schedules nothing; `onTrimMemory(BACKGROUND)` keeps only the visible
+  bitmaps and closes PDFium's open pages (`PdfDocument.releasePages`). The sheet hides text size, font, line spacing,
+  margins, alignment, chapter stops and Page numbers for PDFs.
 
 ### Part 4: In-book search
 

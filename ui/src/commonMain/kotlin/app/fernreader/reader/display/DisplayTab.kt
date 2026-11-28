@@ -76,6 +76,12 @@ fun DisplayTab(
      * with a line under each saying why. Nothing else changes.
      */
     saving: Boolean = false,
+    /**
+     * C-118 (4): a PDF is open. Its pages are fixed, so what only flowing text has is not shown: text size, font, line
+     * spacing, margins, alignment, Scroll mode's chapter stops (C-085) and Page numbers (a PDF always shows its own pages,
+     * C-087). Theme, Reading mode, brightness, Extra dim and Follow Battery Saver stay.
+     */
+    pdf: Boolean = false,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -85,25 +91,27 @@ fun DisplayTab(
             ThemeRow(s.theme, enabled = !saving) { id -> onChange { it.copy(theme = id) } }
             if (saving) Note(Copy.saverTheme)
         }
-        TextSizeRow(s.fontScale, onStep = { d -> onChange { it.stepFont(d) } })
-        FontRow(s.fontFamily, fonts) { f -> onChange { it.copy(fontFamily = f) } }
-        SliderRow(Copy.lineSpacing, s.lineHeight.toString(), s.lineHeight.toFloat(), 1.3f..2.0f, steps = 6) { v ->
-            onChange { it.copy(lineHeight = (v * 10).roundToInt() / 10.0) }
-        }
-        SliderRow(Copy.margins, "${s.marginPercent} %", s.marginPercent.toFloat(), 0f..10f, steps = 9) { v ->
-            onChange { it.copy(marginPercent = v.roundToInt()) }
-        }
-        Segments(Copy.alignment, listOf(Align.PUBLISHER to Copy.alignPublisher, Align.START to Copy.alignStart, Align.JUSTIFY to Copy.alignJustify), s.align) { a ->
-            onChange { it.copy(align = a) }
+        if (!pdf) {
+            TextSizeRow(s.fontScale, onStep = { d -> onChange { it.stepFont(d) } })
+            FontRow(s.fontFamily, fonts) { f -> onChange { it.copy(fontFamily = f) } }
+            SliderRow(Copy.lineSpacing, s.lineHeight.toString(), s.lineHeight.toFloat(), 1.3f..2.0f, steps = 6) { v ->
+                onChange { it.copy(lineHeight = (v * 10).roundToInt() / 10.0) }
+            }
+            SliderRow(Copy.margins, "${s.marginPercent} %", s.marginPercent.toFloat(), 0f..10f, steps = 9) { v ->
+                onChange { it.copy(marginPercent = v.roundToInt()) }
+            }
+            Segments(Copy.alignment, listOf(Align.PUBLISHER to Copy.alignPublisher, Align.START to Copy.alignStart, Align.JUSTIFY to Copy.alignJustify), s.align) { a ->
+                onChange { it.copy(align = a) }
+            }
         }
         Segments(Copy.layout, FlowOptions, s.flow) { f ->
             onChange { it.copy(flow = f) }
         }
-        if (s.scrolls(landscape)) Segments(Copy.scrollChapters, ChaptersOptions, s.scrollChapters) { v ->
+        if (!pdf && s.scrolls(landscape)) Segments(Copy.scrollChapters, ChaptersOptions, s.scrollChapters) { v ->
             onChange { it.copy(scrollChapters = v) }
         }
         // C-083: book pages (the default) or screen pages, for the whole book or the chapter.
-        Segments(Copy.pageNumbers, PageNumberOptions, s.pageNumbers, enabled = !saving,
+        if (!pdf) Segments(Copy.pageNumbers, PageNumberOptions, s.pageNumbers, enabled = !saving,
             hint = if (saving) Copy.saverPageNumbers else Copy.pageNumbersHint(s.pageNumbers)) { p ->
             onChange { it.copy(pageNumbers = p) }
         }

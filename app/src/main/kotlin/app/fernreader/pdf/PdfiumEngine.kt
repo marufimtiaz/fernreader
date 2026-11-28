@@ -165,6 +165,11 @@ class PdfiumEngine(
             p.getPageLinks().map { PdfLink(toTopLeft(it.bounds, h), it.destPageIdx, it.uri) }
         }
 
+        override suspend fun releasePages() = call {
+            pages.values.forEach { runCatching { it.close() } }
+            pages.clear()
+        }
+
         override suspend fun close() = call {
             if (closed) return@call
             closed = true
