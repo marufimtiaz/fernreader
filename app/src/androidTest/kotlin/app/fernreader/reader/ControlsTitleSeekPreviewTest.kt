@@ -14,6 +14,7 @@ import androidx.test.uiautomator.Until
 import app.fernreader.MainActivity
 import app.fernreader.TestBooks
 import app.fernreader.core.data.ReaderSettings
+import app.fernreader.reader.controls.BarTrace
 import app.fernreader.ui.Copy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -157,6 +158,60 @@ class ControlsTitleSeekPreviewTest {
             } finally { h.stop() }
         }
     }
+
+    /**
+     * C-119: the controls hidden during a drag by anything but Back (here the controller, as a panel or a tap would) cancel
+     * it when the bottom bar starts sliding out, not when its slide ends: the preview is gone while the bar is still on
+     * its way, the finger moving on previews nothing, and lifting it seeks nothing. Animations on, as on a phone (the
+     * suite runs with them off, when the bar leaves at once).
+     */
+    @Test fun hiding_the_controls_during_a_drag_cancels_it_when_the_bar_starts_leaving(): Unit = runBlocking {
+        val f = TestBooks.write(inst.targetContext, "seekhide.epub", TestBooks.epub(id = "urn:uuid:seekhide-${System.nanoTime()}", chapters = 6, paragraphs = 40))
+        val scale = shell("settings get global animator_duration_scale")
+        ActivityScenario.launch(MainActivity::class.java).use { sc ->
+            val h = ReaderHarness(sc, this)
+            val bottom = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            try {
+                shell("settings put global animator_duration_scale 1")
+                h.ready()
+                sc.onActivity { it.controller.updateSettings { ReaderSettings() } }
+                h.open(f)
+                val c = h.a.controller
+                val at = c.state.value.fraction
+                showControls(h)
+                delay(800) // the bar in place
+                val slider = dev.findObject(By.desc(Copy.seek)).visibleBounds
+                h.drain(); val before = h.at
+                val held = pressAndMove(slider.left + slider.width() / 5, slider.left + slider.width() * 3 / 5, slider.centerY())
+                var cancelled = 0L
+                try {
+                    wait("preview") { c.seekPreview.first { it != null } }
+                    BarTrace.sink = { n, _, _ -> if (n == "bottom") bottom += SystemClock.uptimeMillis() }
+                    sc.onActivity { it.controller.toggleChrome() }
+                    wait("preview cancelled") { c.seekPreview.first { it == null }; true }
+                    cancelled = SystemClock.uptimeMillis()
+                    // The finger goes on over where the slider was: nothing previews.
+                    for (i in 1..10) { Thread.sleep(16); held.x += slider.width() / 50; inject(MotionEvent.ACTION_MOVE, held.down, held.x, held.y) }
+                    assertEquals("no preview after the cancel", null, c.seekPreview.value)
+                } finally { held.lift() }
+                delay(800) // the slide out over, and the window in which a cancelled seek must not move the page
+                BarTrace.sink = null
+                assertTrue("the bar slid out: ${bottom.size} frames", bottom.size >= 2)
+                assertTrue("cancelled while the bar was leaving (cancel at ${cancelled - bottom.first()} ms, slide over at ${bottom.last() - bottom.first()} ms)",
+                    cancelled < bottom.last())
+                assertEquals(null, c.seekPreview.value)
+                h.drain(); assertEquals("cancelled: the page did not move", before!!.cfi, h.at!!.cfi)
+                assertEquals(at, c.state.value.fraction, 0.005)
+            } finally {
+                BarTrace.sink = null
+                shell("settings put global animator_duration_scale ${scale.takeUnless { it == "null" } ?: "1"}")
+                h.stop()
+            }
+        }
+    }
+
+    private fun shell(cmd: String): String =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(cmd)).use { it.readBytes().decodeToString() }.trim()
 
     @Test fun a_long_title_takes_two_lines_and_a_tap_shows_it_in_full_with_the_authors(): Unit = runBlocking {
         val title = "The Remarkably Long and Winding Title of a Book That Goes On and On Well Past Two Lines of the Bar"

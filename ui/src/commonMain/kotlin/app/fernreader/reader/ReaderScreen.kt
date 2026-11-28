@@ -49,6 +49,7 @@ import app.fernreader.reader.controls.BookInfoDialog
 import app.fernreader.reader.controls.ControlActions
 import app.fernreader.reader.controls.ReaderBottomBar
 import app.fernreader.reader.controls.ReaderTopBar
+import app.fernreader.reader.controls.BarSlide
 import app.fernreader.reader.settings.ReaderSheet
 import app.fernreader.reader.selection.HighlightColorRow
 import app.fernreader.reader.annotations.AnnotationSheetPanel
@@ -101,8 +102,9 @@ fun ReaderScreen(
             settings = { c.showSheet() }, seek = c::seek,
             previewSeek = c::previewSeek, cancelSeek = c::cancelSeek, bookInfo = { bookInfo = true },
         )
-        if (s.chromeVisible && s.error == null) {
-            ReaderTopBar(s.title, s.bookmarked, actions, Modifier.align(Alignment.TopStart))
+        // C-119: the bars slide in and out with the system bars.
+        BarSlide(s.chromeVisible && s.error == null, fromTop = true, "top", Modifier.align(Alignment.TopStart)) {
+            ReaderTopBar(s.title, s.bookmarked, actions)
         }
         if (bookInfo && s.error == null) BookInfoDialog(s.title, s.authors, onDismiss = { bookInfo = false })
         // C-111: the page's own fixed insets, so the marker stays put when the bars show or hide. C-112: no page number on
@@ -117,13 +119,14 @@ fun ReaderScreen(
                 tint = MaterialTheme.colorScheme.primary,
             )
         }
-        if (s.chromeVisible && s.error == null) {
+        BarSlide(s.chromeVisible && s.error == null, fromTop = false, "bottom", Modifier.align(Alignment.BottomCenter)) { leaving ->
             // C-073: while the slider is dragged (and until its seek lands) the row shows the target's chapter and page.
             val p = preview
             ReaderBottomBar(
                 if (p != null) p.chapter else chapterLabel(s.toc, s.currentTocHref),
-                Copy.pageLabelShort(p?.page ?: page), Copy.pageLabel(p?.page ?: page), p?.fraction ?: s.fraction, actions, Modifier.align(Alignment.BottomCenter),
+                Copy.pageLabelShort(p?.page ?: page), Copy.pageLabel(p?.page ?: page), p?.fraction ?: s.fraction, actions,
                 onPageLabel = if (bookPages && page.page != null && p == null) c::showGoToPage else null,
+                leaving = leaving,
             )
         }
         if (s.sheetVisible && s.error == null) {
