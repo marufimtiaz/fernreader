@@ -15,7 +15,9 @@ class PdfTextTest {
         assertEquals(-1, PdfText.joinEnd(page, page.indexOf("-\r\n2")), "a digit after the break")
         assertEquals(-1, PdfText.joinEnd("well-known", 4), "no line break")
         assertEquals(4, PdfText.joinEnd("ab\u00AD\ncd", 2), "soft hyphen + LF")
-        assertEquals(4, PdfText.joinEnd("ab\u0002\ncd", 2), "PDFium's U+0002 hyphen")
+        assertEquals(3, PdfText.joinEnd("ab\uFFFEcd", 2), "PDFium's line-end hyphen mark, no break")
+        assertEquals(-1, PdfText.joinEnd("ab\uFFFECd", 2), "an upper-case letter after the mark")
+        assertEquals(-1, PdfText.joinEnd("ab\u0002\ncd", 2), "a control char is no hyphen")
         assertEquals(4, PdfText.joinEnd("ab-\rcd", 2), "a lone CR")
     }
 
@@ -59,6 +61,20 @@ class PdfTextTest {
         // A page without joins is the page itself.
         val plain = PdfText.forIndex("no joins here")
         assertEquals("no joins here", plain.text); assertEquals(3, plain.rawStart(3)); assertEquals(8, plain.rawEnd(8))
+    }
+
+    /** What PDFium returns for a hyphen it finds at a line end (seen on the device): U+FFFE in place of hyphen and break. */
+    @Test fun pdfiums_marked_hyphen_is_a_join() {
+        val t = "Page 2\r\nThe keeper wrote a long docu\uFFFEment about the harbour lamps. Self\uFFFEEvident."
+        val d = t.indexOf("docu")
+        assertEquals(d..(t.indexOf("ment") + 3), PdfText.wordAt(t, d))
+        assertEquals("document", PdfText.copy(t, d, t.indexOf("ment") + 4))
+        assertEquals("Self-Evident.", PdfText.copy(t, t.indexOf("Self"), t.length), "not a join: the mark is a hyphen")
+        val x = PdfText.forIndex(t)
+        assertEquals(t.length, x.text.length)
+        val at = x.text.indexOf("document ")
+        assertEquals(d, at)
+        assertEquals(t.indexOf("ment") + 4, x.rawEnd(at + 8))
     }
 
     @Test fun a_word_split_over_three_lines() {

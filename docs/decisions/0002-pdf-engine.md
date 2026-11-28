@@ -248,7 +248,7 @@ As built (v1.3-pdf4):
   at once (no double-tap wait); elsewhere a tap is a tap. Internal: the position goes on the followed-links history
   (`history`, `back`) as for EPUB links. External: `externalLink`, so "Confirm external links" applies. A link the
   binding reports with page -1 has no page (URI links).
-- Not done: a word hyphenated across a line break is not found as one word (PDFium's text keeps the hyphen and break).
+- Not done here: a word hyphenated across a line break was not found as one word. Done in part 5 (`PdfText`).
 
 ### Part 5: Selection and highlights
 
@@ -261,7 +261,39 @@ As built (v1.3-pdf4):
 - Highlight list, notes, export and backup work through the existing code. The chapter label is the outline entry
   for the page.
 - **Gatekeeper decision:** may a selection span two pages (Scroll mode)? The spike assumes one page per highlight.
+  Decided in C-118 (6): yes in Scroll mode (one highlight, one list entry); in Pages mode it stays on its page.
 - Tests: locator round-trip, ordering, instrumented highlight survives reopen.
+
+As built (v1.3-pdf5):
+
+- `PdfSelection` (core:pdf) is the pure model: first and last char (`PdfCharPos`, page + PDFium index, both included),
+  the `pdf:` range (`pdf:p=12;c=100-13:40` across pages), per-page segments, the word under a long press, handles that
+  never cross, word-wise growth while the long-pressed finger stays down, and Pages mode's clamp to the page.
+- `PdfText` (core:pdf): PDFium writes a hyphen it finds at a line end as U+FFFE in place of the hyphen and the line
+  break ("docu\uFFFEment", seen on the device); a printed hyphen followed by a line break is handled too. Either,
+  between a letter and a lower-case letter, is a *join*: part of its word for a long press, left out of copied and
+  shared text, and indexed whole. The index text keeps the page's length (the joined word is written whole, padded with
+  spaces after it) and `IndexText` maps a hit's offsets back; locators always keep PDFium's indices. A U+FFFE that is not
+  a join is copied as "-". Search indexes made by part 4 hold the old text until rebuilt (v1.3 is unreleased).
+- `PdfMarks` (app) on `PdfPageView`: a long press asks `charAt` once and selects the word; the platform's text-select
+  handle drawables move the ends. A handle drag asks `charAt` per move (a wider tolerance between lines; past a page's
+  top or bottom edge, its first or last char) and the selection's rects only when the char changed, one request at a
+  time. In Scroll mode the drag may cross a page break on screen (no auto-scroll at the screen's edge). A tap with a
+  selection only ends it; a turn in Pages mode or a mode change ends it.
+- The menu is a floating action mode on the view with the EPUB items (Highlight, Underline, Search in book, Copy,
+  Share; `SelectionActionHandler`, so the controller acts as for EPUB), then the PROCESS_TEXT activities the app can see
+  (no `<queries>` was added, so the same ones the WebView's menu sees). Its content rect includes the handles, so the
+  toolbar never covers them.
+- `selection` carries the range as its CFI, the start page as its section and the copy text (pages joined by a line
+  break). The controller labels a PDF highlight with its own page's outline entry (`pdfChapterHref`), not the page under
+  the indicator. Store, list order (`LocatorOrder`), export and backup needed no change.
+- Marks are drawn from `rects` read once per page when the page comes near (visible ±1 and an incoming slide), kept as
+  paths in PDF points (rects unioned: overlapping line boxes are not drawn twice), so zoom, pan and slides only change the
+  canvas matrix. Colours: `PdfPageColors.mark`, the EPUB look: the swatch colour, not run through the page's matrix, at
+  0.3 opacity (0.4 on Dark and Black), underlines opaque and 2 dp when fitted; Extra dim dims them with the page. A
+  colour change repaints with no engine call. A tap on a mark (after links) is `annotationTapped`.
+- `rects` stops at the page's last char for an end past it (a highlight running on to the next page).
+- Battery: no animation or polling; a still selection or page draws no frames (instrumented check).
 
 ## Spike code
 

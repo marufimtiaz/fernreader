@@ -66,7 +66,8 @@ class PdfBookTextTest {
         assertEquals(4, b.sectionCount)
         for (i in pages.indices) assertEquals(pages[i].length, b.section(i)!!.text.length, "page $i keeps its length")
         assertEquals("Page one\r\nfirst line", b.section(0)!!.text)
-        assertEquals("Third page end ", b.section(3)!!.text) // controls and non-characters blanked, nothing removed
+        // controls blanked, nothing removed; "page\uFFFEend" is PDFium's marked line-end hyphen: the word is indexed whole
+        assertEquals("Third pageend  ", b.section(3)!!.text)
         assertNull(b.section(4))
         assertNull(b.section(-1))
     }
@@ -110,7 +111,7 @@ class PdfBookTextTest {
     }
 
     @Test fun a_word_hyphenated_across_a_line_break_is_found_whole_and_maps_back_to_the_page() {
-        val pages = listOf("Filler.\r\nThe light-\r\nhouse stood; a lighthouse too. Self-\r\nEvident.")
+        val pages = listOf("Filler.\r\nThe light\uFFFEhouse stood; a lighthouse too. Self-\r\nEvident. A docu-\r\nment.")
         build("hy", PdfBookText(FakePdf(pages)))
         val found = hits("hy", "lighthouse", whole = true)
         assertEquals(2, found.size, "the split word and the whole one")
@@ -118,7 +119,10 @@ class PdfBookTextTest {
         val split = found[0]
         assertEquals("lighthouse", split.text)
         val start = x.rawStart(split.offset); val end = x.rawEnd(split.offset + split.length)
-        assertEquals("light-\r\nhouse", pages[0].substring(start, end), "the page's chars, hyphen and break included")
+        assertEquals("light\uFFFEhouse", pages[0].substring(start, end), "the page's chars, the hyphen mark included")
+        // the printed form (hyphen, line break) too
+        val doc = hits("hy", "document", whole = true).single()
+        assertEquals("docu-\r\nment", pages[0].substring(x.rawStart(doc.offset), x.rawEnd(doc.offset + doc.length)))
         // The whole word after it keeps the page's own offsets.
         assertEquals(pages[0].indexOf("a lighthouse") + 2, found[1].offset)
         assertEquals(found[1].offset, x.rawStart(found[1].offset))

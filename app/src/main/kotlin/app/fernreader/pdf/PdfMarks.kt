@@ -515,7 +515,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         menu = view.startActionMode(MenuCallback(), ActionMode.TYPE_FLOATING)
     }
 
-    /** The selection's rects on screen, for the floating toolbar's place. */
+    /** The selection's rects and handles on screen, for the floating toolbar's place. */
     private fun contentRect(out: Rect) {
         val u = RectF()
         var any = false
@@ -526,6 +526,8 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             if (!any) { u.set(tmp); any = true } else u.union(tmp)
         }
         if (!any) { out.set(0, 0, view.width, 0); return }
+        // the handles hang below the text: the toolbar keeps clear of them (as TextView's does)
+        u.bottom += maxOf(leftHandle?.intrinsicHeight ?: 0, rightHandle?.intrinsicHeight ?: 0)
         u.intersect(0f, 0f, view.width.toFloat(), view.height.toFloat())
         out.set(u.left.toInt(), u.top.toInt(), u.right.toInt(), u.bottom.toInt())
     }
