@@ -55,8 +55,8 @@ class ChaptersOneAtATimeTest {
     private fun JSONObject.atTop() = getDouble("scrollTop") <= 2
     /** The current section's first line is at the top of the viewport. */
     private fun JSONObject.sectionTop() = abs(getDouble("start")) < 2
-    /** The current section's last screen is shown (its last line at the bottom). */
-    private fun JSONObject.sectionEnd() = abs(getDouble("start") + getDouble("viewport") - getDouble("viewSize")) < 2
+    /** The current section's last screen is shown (its last line at the bottom). C-099: [start] is at the top inset's line. */
+    private fun JSONObject.sectionEnd() = abs(getDouble("start") + getDouble("viewport") - optDouble("inset", 0.0) - getDouble("viewSize")) < 2
     private fun JSONObject.edge(which: String): JSONObject? = optJSONObject(which)
 
     /** What the controller's contents call section [index] (the label the web side builds from the same list). */
@@ -154,7 +154,7 @@ class ChaptersOneAtATimeTest {
         assertEquals(Copy.nextChapter.replace("{title}", h.titleOf(i + 1)), foot.getString("label"))
         assertEquals(i + 1, foot.getInt("index"))
         assertTrue("Next control on screen: $foot ($e)", foot.getDouble("y") >= 0 && foot.getDouble("y") + foot.getDouble("h") <= e.getDouble("vh"))
-        assertTrue("the section ends above the control", e.getDouble("viewSize") - e.getDouble("start") <= foot.getDouble("y") + 1)
+        assertTrue("the section ends above the control", e.getDouble("viewSize") - e.getDouble("start") + e.optDouble("inset", 0.0) <= foot.getDouble("y") + 1)
         h.holds(this, i, "at the chapter end")
     }
 

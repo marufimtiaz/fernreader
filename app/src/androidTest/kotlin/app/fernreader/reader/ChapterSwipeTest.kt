@@ -62,7 +62,8 @@ class ChapterSwipeTest {
     private fun JSONObject.current() = getInt("current")
     private fun JSONObject.start() = getDouble("start")
     private fun JSONObject.sectionTop() = abs(start()) < 2
-    private fun JSONObject.sectionEnd() = abs(start() + getDouble("viewport") - getDouble("viewSize")) < 2
+    /** C-099: [start] is the position at the fullscreen top inset's line, so a screen reads `viewport - inset` from it. */
+    private fun JSONObject.sectionEnd() = abs(start() + getDouble("viewport") - optDouble("inset", 0.0) - getDouble("viewSize")) < 2
 
     private suspend fun ReaderHarness.frames(): List<JSONObject> =
         JSONArray(JSONTokener(sc.js("JSON.stringify(window.__readerTest.slide() ?? [])")).nextValue() as String).let { a -> List(a.length()) { a.getJSONObject(it) } }

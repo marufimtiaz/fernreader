@@ -513,7 +513,7 @@ class DragTurnTest {
         h.still(timeoutMs = 30_000)
         e = h.sc.hook("edges()")
         assertEquals(i, e.getInt("current"))
-        assertEquals("at its end", e.getDouble("viewSize") - e.getDouble("viewport"), e.getDouble("start"), 2.0)
+        assertEquals("at its end", e.getDouble("viewSize") - e.getDouble("viewport") + e.optDouble("inset", 0.0), e.getDouble("start"), 2.0) // C-099: start is at the inset's line
     }
 
     @Test fun one_at_a_time_a_touch_during_a_settle_keeps_both_swipes() = run { h ->
