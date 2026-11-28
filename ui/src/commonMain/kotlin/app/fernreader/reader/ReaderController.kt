@@ -115,7 +115,12 @@ data class ReaderUiState(
     val source: SourceRef? = null,
     /** C-118: the open book is a PDF, shown by the PDF page view instead of the WebView. */
     val pdf: Boolean = false,
+    /** C-120: the picture shown in the full-screen image viewer over the page; Back, a tap or a flick down closes it. */
+    val image: ShownImage? = null,
 )
+
+/** C-120: a picture of the open book in the image viewer: its entry [path] in session [sessionId], and its [alt] text. */
+data class ShownImage(val sessionId: String, val path: String, val alt: String)
 
 /**
  * Drives one open book at a time: open → `opened` (identity, record, resume) → `relocate` (positions) → close.
@@ -742,7 +747,7 @@ class ReaderController(
     }
 
     private fun somethingOverThePage(st: ReaderUiState) = st.error != null || st.tocVisible || st.searchVisible || st.sheetVisible ||
-        st.footnoteOpen || st.externalLink != null || st.annotationSheet != null
+        st.footnoteOpen || st.externalLink != null || st.annotationSheet != null || st.image != null
 
     /**
      * C-102: whether a gesture from the right edge may take hold of the Contents panel now: a book is shown, with nothing over
@@ -789,6 +794,7 @@ class ReaderController(
         val st = _state.value
         val s = session
         return when {
+            st.image != null -> { closeImage(); true }
             st.externalLink != null -> { cancelExternalLink(); true }
             // C-073: Back during a slider drag cancels it: the controls close (the slider with them), nothing seeks.
             _seekPreview.value != null && s?.seekSent == null && st.chromeVisible -> { cancelSeek(); _state.update { it.copy(chromeVisible = false) }; true }
@@ -1129,6 +1135,30 @@ class ReaderController(
     }
 
     /** F-061: a tap on a highlight on the page opens its sheet (another sheet open closes first, saving its note). */
+    /** A tap on the page at [x] (fraction of its width); on [image], a large picture (C-120). */
+    private fun onTap(s: Session, x: Double, image: ShownImage? = null) {
+        val set = _settings.value
+        val action = tapAction(x, set.tapZones, effectiveRtl(set.swipeDirection, s.dir))
+        // C-104: a tap while swiped-in bars show hides them, and that is all it does (no turn, no controls).
+        val barsWere = _state.value.barsRevealed
+        if (barsWere) hideRevealedBars()
+        when {
+            _state.value.highlightPicker != null -> dismissHighlightPicker() // a tap on the page closes the colour row
+            _state.value.annotationSheet != null -> closeAnnotationSheet()
+            _state.value.sheetVisible -> hideSheet() // a tap on the page closes the sheet
+            barsWere -> Unit
+            image != null && !_state.value.chromeVisible -> { probe.ev("image_open", ""); _state.update { it.copy(image = image) } }
+            action == TapAction.Controls -> toggleChrome()
+            // F-032 tap zones; while the controls are shown an edge tap hides them instead of turning
+            action == TapAction.Next || action == TapAction.Prev ->
+                if (_state.value.chromeVisible) toggleChrome() else turn(if (action == TapAction.Next) PageTurn.Next else PageTurn.Prev)
+            else -> Unit
+        }
+    }
+
+    /** C-120: the image viewer closed (Back, a tap, a flick down): the page under it is as it was. */
+    fun closeImage() = _state.update { it.copy(image = null) }
+
     private fun openAnnotation(s: Session, id: String) {
         val a = s.annotationList.firstOrNull { it.id == id } ?: return
         saveNote(s)
@@ -1360,24 +1390,9 @@ class ReaderController(
                 probe.ev("painted", "")
                 if (!s.painted) { s.painted = true; probe.ev("painted_first", ""); _state.update { it.copy(loading = false) }; loadStats(s); watchAnnotations(s) }
             }
-            is FromWeb.Tap -> if (m.sessionId == s.id) {
-                val set = _settings.value
-                val action = tapAction(m.x, set.tapZones, effectiveRtl(set.swipeDirection, s.dir))
-                // C-104: a tap while swiped-in bars show hides them, and that is all it does (no turn, no controls).
-                val barsWere = _state.value.barsRevealed
-                if (barsWere) hideRevealedBars()
-                when {
-                    _state.value.highlightPicker != null -> dismissHighlightPicker() // a tap on the page closes the colour row
-                    _state.value.annotationSheet != null -> closeAnnotationSheet()
-                    _state.value.sheetVisible -> hideSheet() // a tap on the page closes the sheet
-                    barsWere -> Unit
-                    action == TapAction.Controls -> toggleChrome()
-                    // F-032 tap zones; while the controls are shown an edge tap hides them instead of turning
-                    action == TapAction.Next || action == TapAction.Prev ->
-                        if (_state.value.chromeVisible) toggleChrome() else turn(if (action == TapAction.Next) PageTurn.Next else PageTurn.Prev)
-                    else -> Unit
-                }
-            }
+            is FromWeb.Tap -> if (m.sessionId == s.id) onTap(s, m.x)
+            // C-120: while something is over the page, or the controls show, it is a tap like any other.
+            is FromWeb.ImageTapped -> if (m.sessionId == s.id) onTap(s, m.x, ShownImage(s.id, m.path, m.alt))
             is FromWeb.History -> if (m.sessionId == s.id) {
                 // The web side answers every `back` with one `history`; Backs not answered yet will still pop entries.
                 if (s.pendingBacks > 0) s.pendingBacks--

@@ -61,6 +61,7 @@ current session.
 | web to app | `externalLink` | `sessionId`, `href` (M6, F-044: a tapped http, https or mailto link, normalised; other schemes are never sent) |
 | web to app | `selection` | `sessionId`, `text`, `cfi` (virtual range CFI, or null), `sectionIndex` (M6, F-060: the selection settled; cleared = `text` "", `cfi` null, `sectionIndex` -1) |
 | web to app | `annotationTapped` | `sessionId`, `id` (M6, F-061: a tap landed on a drawn user annotation, not on a link inside it; no `tap` is sent for it) |
+| web to app | `imageTapped` | `sessionId`, `path`, `alt`, `width`, `height`, `x`, `y` (C-120: a tap on a raster picture shown at least 80 CSS px both ways, not inside a link; `path` its entry in the book, `width`/`height` its displayed size, `x`/`y` as in `tap`; no `tap` is sent for it) |
 | web to app | `error` | `sessionId` (or null), `kind` (`open_failed`, `nothing_readable`, or `hit_not_found`: not fatal, see below), `message` |
 
 Ordering: `opened` is sent after the package is parsed and before the first page is displayed, so the app records
@@ -184,6 +185,11 @@ foliate's `animated` attribute (instant turns).
   stays a link), the point is hit-tested against the section's drawn annotation ranges (latest on top). A hit sends
   `annotationTapped {id}` instead of `tap`, so it neither toggles the controls nor turns a page. The app opens the
   annotation's sheet (colour, style, note, remove).
+- C-120 image tap: after the annotation check, the tap's target is looked up for a picture (`images.ts`): an `<img>`, an
+  SVG `<image>`, or the single `<image>` of an `<svg>` wrapper, shown at least 80 CSS px (= dp) in both directions and
+  not inside a link. Its blob: URL is mapped back to its book entry (`EPUB.hrefOf`, a PATCHES.md change); a reference
+  foliate left alone resolves against the section. Vector (SVG) files, data: and external images keep the plain `tap`.
+  The app opens the image viewer unless something is over the page or the controls show (then it is a `tap`).
 
 ### Display settings (M4)
 

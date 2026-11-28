@@ -34,6 +34,8 @@ class ProtocolFixtureTest {
         assertEquals(FromWeb.Selection(sessionId = "s-1", text = "quick ", cfi = "epubcfi(/6/4!/4/2,/1:4,/1:10)", sectionIndex = 1), decodeFromWeb(fixture("selection")))
         assertEquals(FromWeb.Selection(sessionId = "s-1", text = "", cfi = null, sectionIndex = -1), decodeFromWeb(fixture("selectionCleared")))
         assertEquals(FromWeb.AnnotationTapped(sessionId = "s-1", id = "a-1"), decodeFromWeb(fixture("annotationTapped")))
+        assertEquals(FromWeb.ImageTapped(sessionId = "s-1", path = "OEBPS/images/map.jpg", alt = "A map of the coast", width = 320, height = 240, x = 0.5, y = 0.4),
+            decodeFromWeb(fixture("imageTapped")))
         assertEquals(FromWeb.PageBookmarks(sessionId = "s-1", cfis = listOf("epubcfi(/6/4!/4/2/1:10)")), decodeFromWeb(fixture("pageBookmarks")))
         assertEquals(FromWeb.PageCounts(sessionId = "s-1", gen = 2, linear = listOf(0, 1, 2), counts = listOf(listOf(1, 4), listOf(2, 9)), sample = true),
             decodeFromWeb(fixture("pageCounts")))

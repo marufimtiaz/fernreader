@@ -69,6 +69,12 @@ export type FromWeb =
    */
   | { v: 1; type: 'countReady'; sessionId: string; gen: number; key: string }
   | { v: 1; type: 'tap'; sessionId: string; x: number; y: number }
+  /**
+   * C-120: a tap landed on a picture shown at least MIN_IMAGE_PX in both directions, not inside a link: [path] its entry
+   * in the book (raster only), [alt] its text alternative ('' when none), [width]/[height] its displayed size in CSS px,
+   * [x]/[y] the tap as in `tap` (the app treats it as one while something is over the page). It is not a `tap`.
+   */
+  | { v: 1; type: 'imageTapped'; sessionId: string; path: string; alt: string; width: number; height: number; x: number; y: number }
   /** F-042: entries in the followed-links history after a push or a pop (0 = Back leaves the book). */
   | { v: 1; type: 'history'; sessionId: string; depth: number }
   /** F-043: the footnote popup opened or closed (a tap outside closes it on the web side). */

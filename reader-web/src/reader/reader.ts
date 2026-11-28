@@ -16,6 +16,7 @@ import { dragFinishes, effectiveDir, followsFinger, reportSwipes, swipeToTurn } 
 import { externalHref, isNoteTarget, noteElement, noteLinkResolver, noteRef, sanitizeNote } from './links'
 import { FootnotePopup } from './footnote'
 import { visibleBookmarks } from './bookmarks'
+import { imagePath, tappedImage } from './images'
 import { readSelection, SelectionReporter } from './selection'
 import { AnnotationStore, annotationDraw, taggedDraw, type AnnotationChange, type AnnotationItem } from './annotations'
 import { applySettings as applyStyles, DEFAULT_SETTINGS, dimFactor, pagePaper, readerCss, THEMES, type WebSettings } from './styles'
@@ -333,6 +334,22 @@ export class Reader {
           const box = (c.doc.defaultView?.frameElement as HTMLElement | null)?.getBoundingClientRect()
           const r = a.getClientRects()[0] ?? a.getBoundingClientRect()
           return { x: (box?.left ?? 0) + r.left, y: (box?.top ?? 0) + r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio, vw: window.innerWidth, vh: window.innerHeight }
+        }
+        return null
+      },
+      /**
+       * C-120: host-viewport rectangle (CSS px, with dpr/vw/vh like linkRect) of the first element matching [selector] in
+       * the shown sections whose box is on screen, or null; a test taps it for real.
+       */
+      elementRect: (selector: string) => {
+        for (const c of this.view?.renderer?.getContents?.() ?? []) {
+          const box = (c.doc?.defaultView?.frameElement as HTMLElement | null)?.getBoundingClientRect()
+          for (const el of [...(c.doc?.querySelectorAll(selector) ?? [])] as Element[]) {
+            const r = el.getBoundingClientRect()
+            const x = (box?.left ?? 0) + r.left, y = (box?.top ?? 0) + r.top
+            if (r.width > 0 && x >= 0 && y >= 0 && x + r.width <= window.innerWidth + 1 && y + r.height <= window.innerHeight + 1)
+              return { x, y, w: r.width, h: r.height, dpr: window.devicePixelRatio, vw: window.innerWidth, vh: window.innerHeight }
+          }
         }
         return null
       },
@@ -1051,11 +1068,17 @@ export class Reader {
       if (hit) { this.bridge.send({ v: 1, type: 'annotationTapped', sessionId, id: hit.id }); return }
       const frame = doc.defaultView?.frameElement as HTMLElement | null
       const box = frame?.getBoundingClientRect()
-      this.bridge.send({
-        v: 1, type: 'tap', sessionId,
-        x: ((box?.left ?? 0) + e.clientX) / window.innerWidth,
-        y: ((box?.top ?? 0) + e.clientY) / window.innerHeight,
-      })
+      const x = ((box?.left ?? 0) + e.clientX) / window.innerWidth
+      const y = ((box?.top ?? 0) + e.clientY) / window.innerHeight
+      // C-120: a tap on a large picture opens it in the app's viewer instead of turning the page.
+      const img = tappedImage(e.target as Element | null)
+      const book = this.book
+      const path = img && typeof index === 'number' ? imagePath(img.src, book?.sections?.[index]?.id, u => book?.hrefOf?.(u)) : null
+      if (img && path) {
+        this.bridge.send({ v: 1, type: 'imageTapped', sessionId, path, alt: img.alt, width: img.width, height: img.height, x, y })
+        return
+      }
+      this.bridge.send({ v: 1, type: 'tap', sessionId, x, y })
     })
   }
 
