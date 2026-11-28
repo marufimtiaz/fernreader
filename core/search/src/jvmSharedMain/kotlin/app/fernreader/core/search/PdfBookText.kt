@@ -5,13 +5,15 @@ import app.fernreader.core.epub.text.Segment
 import app.fernreader.core.epub.text.TextExtractor
 import app.fernreader.core.pdf.PdfDocument
 import app.fernreader.core.pdf.PdfPriority
+import app.fernreader.core.pdf.PdfText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 
 /**
  * C-118 (5) / ADR 0002 part 4: a PDF's text as the search index sees it. Section = page; the section's text is the
- * page's text from [PdfDocument.text] with offsets equal to PDFium's char indices (one char for one char: nothing is
- * removed or inserted, so a hit's offset and length are the char range [PdfDocument.rects] draws).
+ * page's text from [PdfDocument.text], the same length: nothing is removed or inserted, so offsets after a word are
+ * PDFium's char indices. A word hyphenated across a line break is indexed whole ([PdfText.forIndex], part 5): a hit on
+ * it maps back to the page's chars through [PdfText.IndexText] (the reader does that when it shows the hit).
  *
  * Each page is read once, at [priority] (background for the index build, C-113 b), one page at a time on the caller's
  * thread: the engine's own thread does the work and the reader's renders queue between pages. [available] says whether
@@ -56,12 +58,13 @@ class PdfBookText(
 /** A page's text as an [ExtractedText]: same length as PDFium's, split into index rows. */
 object PdfPageText {
     /**
-     * [raw] with the characters that must not reach the index (controls other than line breaks and tabs, the
-     * non-characters PDFium may emit) as spaces, same length; segments of at most [TextExtractor.MAX_SEGMENT] chars, cut
+     * [raw] with each word hyphenated across a line break written whole ([PdfText.forIndex]) and the characters that must
+     * not reach the index (controls other than line breaks and tabs, the non-characters PDFium may emit) as spaces, same
+     * length; segments of at most [TextExtractor.MAX_SEGMENT] chars, cut
      * after a line break where one is near, none for a page that is blank (a scanned page has no rows at all).
      */
     fun extract(raw: String): ExtractedText {
-        val text = clean(raw)
+        val text = clean(PdfText.forIndex(raw).text)
         return ExtractedText(text, segments(text), 0, IntArray(0))
     }
 

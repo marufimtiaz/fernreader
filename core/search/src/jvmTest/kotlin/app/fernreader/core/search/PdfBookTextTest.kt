@@ -109,6 +109,24 @@ class PdfBookTextTest {
         assertTrue(found[1].snippet.contains("Filler. The Lighthouse"), found[1].snippet)
     }
 
+    @Test fun a_word_hyphenated_across_a_line_break_is_found_whole_and_maps_back_to_the_page() {
+        val pages = listOf("Filler.\r\nThe light-\r\nhouse stood; a lighthouse too. Self-\r\nEvident.")
+        build("hy", PdfBookText(FakePdf(pages)))
+        val found = hits("hy", "lighthouse", whole = true)
+        assertEquals(2, found.size, "the split word and the whole one")
+        val x = app.fernreader.core.pdf.PdfText.forIndex(pages[0])
+        val split = found[0]
+        assertEquals("lighthouse", split.text)
+        val start = x.rawStart(split.offset); val end = x.rawEnd(split.offset + split.length)
+        assertEquals("light-\r\nhouse", pages[0].substring(start, end), "the page's chars, hyphen and break included")
+        // The whole word after it keeps the page's own offsets.
+        assertEquals(pages[0].indexOf("a lighthouse") + 2, found[1].offset)
+        assertEquals(found[1].offset, x.rawStart(found[1].offset))
+        // A real hyphen (upper case after the break) is not joined.
+        assertTrue(hits("hy", "selfevident", whole = true).isEmpty())
+        assertEquals(1, hits("hy", "evident", whole = true).size)
+    }
+
     @Test fun a_phrase_matches_across_a_line_break() {
         val pages = listOf("one two\r\nthree four")
         build("ph", PdfBookText(FakePdf(pages)))

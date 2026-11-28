@@ -77,6 +77,21 @@ class BookmarkAnnotationTest {
         assertEquals(listOf("first", "earlier", "later"), annotations.annotations("b1").first().map { it.text })
     }
 
+    /** C-118 (6): PDF highlights (`pdf:` ranges, spine index = start page) list in page then char order, cross-page ones at their start. */
+    @Test fun pdf_annotations_are_in_page_then_char_order() = runTest {
+        annotations.add("p1", "pdf:p=10;c=5-9", 10, "page 11", "Ch", "yellow", "highlight")
+        annotations.add("p1", "pdf:p=2;c=300-3:12", 2, "page 3 into 4", "Ch", "green", "highlight")
+        annotations.add("p1", "pdf:p=2;c=40-60", 2, "page 3 early", "Ch", "blue", "underline")
+        annotations.add("p1", "pdf:p=3;c=0-8", 3, "page 4", "Ch", "pink", "highlight")
+        annotations.add("p1", "pdf:p=2;c=40-2:50", 2, "page 3 early, shorter", "Ch", "blue", "highlight")
+        assertEquals(
+            listOf("page 3 early, shorter", "page 3 early", "page 3 into 4", "page 4", "page 11"),
+            annotations.annotations("p1").first().map { it.text },
+        )
+        // Page 3 sorts before page 11 (numbers, not strings).
+        assertTrue(LocatorOrder.compare("pdf:p=3;c=0-8", "pdf:p=11;c=0-1") < 0)
+    }
+
     @Test fun equal_positions_tie_by_created_at() = runTest {
         val a = annotations.add("b1", "epubcfi(/6/4!/4/2,/1:1,/1:5)", 1, "a", "", "yellow", "highlight")
         val b = annotations.add("b1", "epubcfi(/6/4!/4/2,/1:1,/1:5)", 1, "b", "", "yellow", "highlight")
