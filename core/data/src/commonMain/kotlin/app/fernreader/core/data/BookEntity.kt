@@ -35,4 +35,6 @@ data class BookEntity(
     /** C-096: where this copy's file last was, and its modified time: how it finds its file when it has none. */
     val separatePath: String? = null,
     val separateMtimeMs: Long? = null,
+    /** C-118 (schema 10): [BookFormat.EPUB] or [BookFormat.PDF]; set when the row is created, from the file's kind. */
+    @ColumnInfo(defaultValue = "epub") val format: String = BookFormat.EPUB,
 )

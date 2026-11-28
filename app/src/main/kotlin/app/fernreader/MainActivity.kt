@@ -38,6 +38,7 @@ import androidx.lifecycle.lifecycleScope
 import app.fernreader.bench.BenchCommands
 import app.fernreader.bench.BenchMarker
 import app.fernreader.bench.Probe
+import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.SourceRef
 import app.fernreader.library.LibraryState
 import app.fernreader.library.releaseCoverMemory
@@ -440,6 +441,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun openBook(ref: SourceRef) {
+        // C-118 part 1: PDFs are listed, but the PDF reader view comes with part 2; until then say so, never open the
+        // WebView reader on a PDF. An open-with of a PDF leaves the app on the library.
+        if (isPdf(ref)) {
+            Probe.ev("pdf_not_yet", ref.key)
+            android.widget.Toast.makeText(this, Copy.pdfReadingSoon, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         if (webViewTooOld) return
         Probe.ev("tap_book", ref.key)
         watch?.stop()
@@ -448,6 +456,15 @@ class MainActivity : ComponentActivity() {
         (application as EpubReaderApp).graph.covers.setPaused(true)
         releaseCoverMemory(this)
         if (nav.top != Route.Reader) nav.push(Route.Reader)
+    }
+
+    /** A PDF by its name (library paths, file:// opens) or, for a content:// open, by its type (one cheap binder call). */
+    private fun isPdf(ref: SourceRef): Boolean = when (ref) {
+        is SourceRef.File -> BookFormat.isPdfName(ref.path)
+        is SourceRef.Content -> {
+            val uri = Uri.parse(ref.uri)
+            runCatching { contentResolver.getType(uri) }.getOrNull() == "application/pdf" || BookFormat.isPdfName(uri.lastPathSegment ?: "")
+        }
     }
 
     /**

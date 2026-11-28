@@ -92,12 +92,16 @@ object Copy {
         app.fernreader.library.LibrarySort.TITLE -> "Title"
         app.fernreader.library.LibrarySort.AUTHOR -> "Author"
     }
+    /** C-118 part 1: PDFs are listed, but the PDF reader view comes with part 2. */
+    const val pdfReadingSoon = "PDF reading is coming soon."
     fun failReason(name: String) = when (name) {
         "NOT_A_ZIP" -> "Not an EPUB file (not a zip archive)"
         "DAMAGED_ARCHIVE" -> "Damaged or incomplete archive"
         "NO_PACKAGE" -> "No book package found"
         "BROKEN_PACKAGE" -> "Broken book package"
         "NOTHING_READABLE" -> "Nothing readable inside"
+        "PDF_PASSWORD" -> "Password-protected PDFs can't be opened yet"
+        "PDF_DAMAGED" -> "Damaged or not a PDF file"
         else -> "Can't be opened"
     }
     /** Shared-storage folders without the device prefix ("/storage/emulated/0/Download" → "Download"). */

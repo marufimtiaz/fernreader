@@ -20,6 +20,8 @@ data class LibraryBook(
     val collectionIds: List<String> = emptyList(),
     /** C-096: a separate copy, or the entry one was split from: they look the same, so the library shows their folder. */
     val split: Boolean = false,
+    /** [BookFormat.EPUB] or [BookFormat.PDF] (C-118). */
+    val format: String = BookFormat.EPUB,
 ) {
     /** The folder of the file [path] opens, for a [split] entry; null for other books and for a file with no folder path. */
     val splitFolder: String? get() = if (split && path.startsWith("/")) path.substringBeforeLast('/').ifEmpty { "/" } else null
@@ -40,4 +42,15 @@ data class ScannedBook(
     val folder: String,
     val size: Long,
     val mtimeMs: Long,
+    val format: String = BookFormat.EPUB,
 )
+
+/** C-118: the kinds of book file the library holds; the value is what `book.format` stores. */
+object BookFormat {
+    const val EPUB = "epub"
+    const val PDF = "pdf"
+
+    /** A file the walker picks up: *.epub or *.pdf, in any case. */
+    fun isBookName(name: String): Boolean = name.endsWith(".epub", ignoreCase = true) || isPdfName(name)
+    fun isPdfName(name: String): Boolean = name.endsWith(".pdf", ignoreCase = true)
+}

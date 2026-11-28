@@ -72,7 +72,7 @@ interface BookmarkPort {
 }
 
 class BookmarkStore(private val db: AppDatabase, private val clock: HybridClock) : BookmarkPort {
-    private val comparator = compareBy<Bookmark> { it.spineIndex }.thenBy(CfiOrder) { it.cfi }.thenBy { it.createdAt }
+    private val comparator = compareBy<Bookmark> { it.spineIndex }.thenBy(LocatorOrder) { it.cfi }.thenBy { it.createdAt }
 
     override fun bookmarks(bookId: String): Flow<List<Bookmark>> =
         db.bookmarkDao().live(bookId).map { rows -> rows.map { it.toDomain() }.sortedWith(comparator) }

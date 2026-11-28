@@ -21,6 +21,10 @@ import app.fernreader.core.library.ScanController
 import app.fernreader.core.library.ScanScope
 import app.fernreader.core.library.Scanner
 import app.fernreader.bench.Probe
+import app.fernreader.core.pdf.PdfEngine
+import app.fernreader.core.pdf.PdfMetadataReader
+import app.fernreader.core.pdf.metadataReader
+import app.fernreader.pdf.PdfiumEngine
 import app.fernreader.library.CoverExtractor
 import app.fernreader.library.CoverQueue
 import app.fernreader.library.StorageAccess
@@ -106,7 +110,12 @@ class AppGraph(app: Application) {
     }
     /** F-074/F-017 app settings; the theme starts from a small preferences copy so the first frame is right. */
     val prefs = AppPrefs(settings, io, initialTheme = AppThemeCache.read(app))
-    val scanner = Scanner(db, clock, FileStorageWalker(Environment.getExternalStorageDirectory().path), io = background) // C-113 (b)
+    /** C-118: the PDF engine (PDFium), shared by the scan, the covers and (part 2) the reader; its own thread. */
+    val pdf: PdfEngine by lazy { PdfiumEngine() }
+    val scanner = Scanner(
+        db, clock, FileStorageWalker(Environment.getExternalStorageDirectory().path), io = background, // C-113 (b)
+        pdf = PdfMetadataReader { pdf.metadataReader().read(it) }, // the engine (and PDFium) loads only when a PDF is found
+    )
     /** F-003/F-012: scans run on IO, never before the first frame (MainActivity calls onAppStart after it). */
     val scans = ScanController(
         scan = scanner::scan, scope = io, access = { StorageAccess.hasAccess(app) },
@@ -117,5 +126,5 @@ class AppGraph(app: Application) {
     )
     /** F-090: a discovery folder from a backup is restored only if it exists on this device. */
     val backup = Backup(db, clock, folderExists = { java.io.File(it).isDirectory })
-    val covers: CoverQueue by lazy { CoverQueue(library, CoverExtractor(java.io.File(app.filesDir, "thumbs")), io, background.limitedParallelism(2)) }
+    val covers: CoverQueue by lazy { CoverQueue(library, CoverExtractor(java.io.File(app.filesDir, "thumbs"), pdf), io, background.limitedParallelism(2)) }
 }

@@ -1,6 +1,7 @@
 package app.fernreader.core.library
 
 import app.fernreader.core.data.AppDatabase
+import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.HybridClock
 import app.fernreader.core.data.ScanFailureEntity
 import app.fernreader.core.data.ScannedBook
@@ -11,6 +12,10 @@ import app.fernreader.core.epub.pkg.FailReason
 import app.fernreader.core.epub.pkg.LoadResult
 import app.fernreader.core.epub.pkg.PackageLoader
 import app.fernreader.core.epub.zip.RandomAccessSource
+import app.fernreader.core.pdf.PdfIdentity
+import app.fernreader.core.pdf.PdfInfo
+import app.fernreader.core.pdf.PdfMetadataReader
+import app.fernreader.core.pdf.PdfTitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +37,10 @@ import kotlin.time.TimeSource
  * no zip I/O. Rows of files that were not seen are pruned only after a walk that completed: a cancelled or killed
  * scan never removes anything (Review Focus 3). Reading data is keyed by book id and never touched here. A new file
  * whose content has separate copies (C-096) is recorded after the walk, when it is known what went missing.
+ *
+ * C-118: a `*.pdf` goes to [pdf] for its metadata (title and author, else the file name) and gets its identity from
+ * [PdfIdentity]; a password-protected or damaged PDF is a scan failure with its own reason. Without [pdf] (a build or
+ * test with no PDF engine) PDFs are skipped as if they were not there.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class Scanner(
@@ -41,6 +50,7 @@ class Scanner(
     private val open: (String) -> RandomAccessSource = ::openFileSource,
     private val workers: Int = 4,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val pdf: PdfMetadataReader? = null,
 ) {
     private val lock = Mutex()
 
@@ -60,6 +70,8 @@ class Scanner(
             val files = AtomicInt(0); val added = AtomicInt(0); val failed = AtomicInt(0)
 
             suspend fun process(f: FoundFile) {
+                val isPdf = BookFormat.isPdfName(f.path)
+                if (isPdf && pdf == null) return
                 files.incrementAndFetch()
                 val row = known[f.path]
                 if (row != null && row.size == f.size && row.mtimeMs == f.mtimeMs) { seenLock.withLock { unchanged += f.path }; return }
@@ -67,7 +79,7 @@ class Scanner(
                 if (fail != null && fail.size == f.size && fail.mtimeMs == f.mtimeMs) {
                     failed.incrementAndFetch(); seenLock.withLock { unchangedFailures += f.path }; return
                 }
-                when (val r = load(f)) {
+                when (val r = if (isPdf) loadPdf(f, pdf!!) else load(f)) {
                     is Loaded.Book -> if (dao.needsCopyMatch(r.book)) seenLock.withLock { copies += r.book } else {
                         val id = dao.recordScanned(r.book, scanId, clock.now())
                         added.incrementAndFetch()
@@ -110,6 +122,28 @@ class Scanner(
         class Book(val book: ScannedBook) : Loaded
         class Failure(val reason: FailReason) : Loaded
         data object Unreadable : Loaded
+    }
+
+    private suspend fun loadPdf(f: FoundFile, reader: PdfMetadataReader): Loaded {
+        val identity = try { open(f.path).use { PdfIdentity.of(it) } } catch (e: Exception) { return Loaded.Unreadable }
+        val info = try { reader.read(f.path) } catch (e: CancellationException) { throw e } catch (e: Exception) { PdfInfo.Unreadable }
+        return when (info) {
+            is PdfInfo.Ok -> {
+                val title = PdfTitles.title(info.metadata, f.path)
+                val authors = PdfTitles.authors(info.metadata)
+                Loaded.Book(
+                    ScannedBook(
+                        identityKey = identity, title = title, sortTitle = MetadataReader.sortKey(title), authors = authors.joinToString("\n"),
+                        sortAuthor = authors.firstOrNull()?.lowercase() ?: "", language = null,
+                        titleDirection = if (MetadataReader.isRtl(title)) "rtl" else "auto",
+                        path = f.path, folder = f.folder, size = f.size, mtimeMs = f.mtimeMs, format = BookFormat.PDF,
+                    ),
+                )
+            }
+            PdfInfo.PasswordProtected -> Loaded.Failure(FailReason.PDF_PASSWORD)
+            PdfInfo.Damaged -> Loaded.Failure(FailReason.PDF_DAMAGED)
+            PdfInfo.Unreadable -> Loaded.Unreadable
+        }
     }
 
     private fun load(f: FoundFile): Loaded {
