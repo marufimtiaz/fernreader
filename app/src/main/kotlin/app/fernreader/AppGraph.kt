@@ -25,6 +25,7 @@ import app.fernreader.core.pdf.PdfEngine
 import app.fernreader.core.pdf.PdfMetadataReader
 import app.fernreader.core.pdf.metadataReader
 import app.fernreader.pdf.PdfiumEngine
+import app.fernreader.reader.PdfOpener
 import app.fernreader.library.CoverExtractor
 import app.fernreader.library.CoverQueue
 import app.fernreader.library.StorageAccess
@@ -67,7 +68,11 @@ class AppGraph(app: Application) {
     }
     // Before the library: its start-up cleanup (sessionCleanup) already drops chunk caches through the opener.
     val server = BookContentServer()
-    val opener = BookOpener(BookSources(app), server, chunkStore = chunkDirs::store)
+    private val sources = BookSources(app)
+    /** C-118 (2): a PDF opens with PDFium over its file descriptor, for the PDF page view. */
+    val opener = BookOpener(sources, server, chunkStore = chunkDirs::store, pdf = PdfOpener { ref ->
+        (pdf as PdfiumEngine).open(sources.pdfDescriptor(ref)) // the opener calls this on its I/O dispatcher
+    })
     /** M8: drops these sources' chunk caches; their sessions first, so none rebuilds (recreates) a deleted cache. */
     suspend fun forgetChunks(sourceKeys: Collection<String>) {
         opener.forget(sourceKeys)

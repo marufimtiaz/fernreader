@@ -24,13 +24,14 @@ class OpenWithTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val ctx = inst.targetContext
 
-    private fun view(uri: Uri) = Intent(Intent.ACTION_VIEW, uri, ctx, MainActivity::class.java).setType(null).apply { setDataAndType(uri, "application/epub+zip") }
+    private fun view(uri: Uri, type: String = "application/epub+zip") = Intent(Intent.ACTION_VIEW, uri, ctx, MainActivity::class.java).setType(null).apply { setDataAndType(uri, type) }
 
-    private fun opens(uri: Uri) = runBlocking {
-        ActivityScenario.launch<MainActivity>(view(uri)).use { sc ->
+    private fun opens(uri: Uri, pdf: Boolean = false) = runBlocking {
+        ActivityScenario.launch<MainActivity>(view(uri, if (pdf) "application/pdf" else "application/epub+zip")).use { sc ->
             lateinit var a: MainActivity
             sc.onActivity { a = it; assertEquals(Route.Reader, it.nav.top) } // straight to the reader, no library first
             withTimeout(20_000) { a.controller.state.first { it.open && !it.loading && it.error == null } }
+            assertEquals("shown by the PDF page view", pdf, a.controller.state.value.pdf)
             sc.onActivity { it.goBack() } // Back returns to the caller: the activity finishes
             withTimeout(5_000) { while (sc.state != Lifecycle.State.DESTROYED) kotlinx.coroutines.delay(20) }
         }
@@ -45,6 +46,13 @@ class OpenWithTest {
     @Test fun contentUriWithoutPath() {
         TestBooks.write(ctx, "ow-content.epub", TestBooks.epub(id = "urn:uuid:ow-content"))
         opens(Uri.parse("content://app.fernreader.test.books/ow-content.epub?pipe=1"))
+    }
+
+    /** C-118 (2): a PDF from another app opens in the PDF page view, from a seekable descriptor or a pipe (copied). */
+    @Test fun pdfContentUri() {
+        TestBooks.write(ctx, "ow-paper.pdf", app.fernreader.core.pdf.TestPdfs.bytes(pages = 2, title = "Ow Paper", id = "c118ow1"))
+        opens(Uri.parse("content://app.fernreader.test.books/ow-paper.pdf"), pdf = true)
+        opens(Uri.parse("content://app.fernreader.test.books/ow-paper.pdf?pipe=1"), pdf = true)
     }
 
     // Final review I4: open-with while the app runs reuses the one activity (one reader engine, one opener); Back

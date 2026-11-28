@@ -139,3 +139,28 @@ private suspend fun View.awaitDraw() = suspendCancellableCoroutine { c ->
     viewTreeObserver.addOnDrawListener(l)
     c.invokeOnCancellation { post { viewTreeObserver.removeOnDrawListener(l) } }
 }
+
+/**
+ * C-118 (2): the PDF page view in the WebView's place while a PDF is open. The same frame as [ReaderSurface]: the page
+ * colour around it, the fixed insets (C-111, the bars showing or hiding move nothing; fullscreen adds the cutout, C-099)
+ * and the Contents edge swipe ([pageGestures], C-102) watching every touch from the parent.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun PdfSurface(engine: app.fernreader.pdf.PdfReaderEngine, background: Color, fullscreen: Boolean = false, pageGestures: Modifier = Modifier) {
+    val insets = readerPageInsets(fullscreen)
+    Box(Modifier.fillMaxSize().background(background)) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(insets).then(pageGestures)) {
+            AndroidView(
+                factory = {
+                    engine.view.also {
+                        (it.parent as? ViewGroup)?.removeView(it)
+                        it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                update = { it.setBackgroundColor(background.toArgb()) },
+            )
+        }
+    }
+}

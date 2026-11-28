@@ -1,0 +1,207 @@
+package app.fernreader.pdf
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import app.fernreader.bench.Probe
+import app.fernreader.core.pdf.PdfLocator
+import app.fernreader.core.pdf.PdfOutlineEntry
+import app.fernreader.core.pdf.PdfProgress
+import app.fernreader.core.pdf.flatten
+import app.fernreader.reader.PdfBooks
+import app.fernreader.reader.ReaderEvents
+import app.fernreader.reader.ReaderPort
+import app.fernreader.reader.bridge.FromWeb
+import app.fernreader.reader.bridge.ToWeb
+import app.fernreader.reader.bridge.TocItem
+import app.fernreader.reader.bridge.WebSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * C-118 (2), (3) / ADR 0002: the PDF reader behind the same [ReaderPort] protocol as the WebView ([app.fernreader.reader.ReaderEngine]),
+ * so the controller, the position writer, bookmarks and the Contents panel work unchanged. It owns the [PdfPageView]
+ * and answers the messages natively:
+ *
+ * - `open` → `opened` (fixed layout, one section per page, the outline as the contents, section sizes from
+ *   [PdfProgress]), then the page at the stored position, `relocate` and, once drawn, `painted`.
+ * - `next`/`prev` turn; `goTo` takes a `pdf:` position (page, zoom, offset) or range, or a contents entry (`pdf:p=N`);
+ *   `goToFraction` (the slider), `goToOffset` (go to page) and `goToText` (a search hit) go to their page.
+ * - `setSettings`: Pages or Scroll, the swipe direction and the turn animation. Text-only settings and themes are
+ *   part 3 and are ignored here.
+ * - `setBookmarks`/`textOffsets` answer from the `pdf:` locators (page = section, offset 0).
+ * - Selection, annotations and search highlights are parts 4 and 5: ignored.
+ *
+ * Every `relocate` carries the position (`pdf:p=..;z=..;x=..;y=..`, [PdfPositions]) as its CFI and the page as its
+ * section, so the controller stores it like an EPUB position (C-108 (e): the writer stores at most every 5 s and on
+ * leave, background and close). Main thread.
+ */
+class PdfReaderEngine(
+    context: Context,
+    private val books: PdfBooks,
+    /** F-032: whether tap zones are on (the controller's setting), for the view's instant edge taps. */
+    tapZones: () -> Boolean = { false },
+) : ReaderPort {
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _events = ReaderEvents()
+    override val events: SharedFlow<FromWeb> = _events.flow
+    /** Always ready: nothing to load before a book (the engine thread starts with the first PDF). */
+    override val isReady: StateFlow<Boolean> = MutableStateFlow(true)
+
+    val view: PdfPageView = PdfPageView(context).also { it.tapZones = tapZones }
+
+    private var sessionId: String? = null
+    private var openJob: Job? = null
+    private var toc: List<TocItem> = emptyList()
+    private var outline: List<PdfOutlineEntry> = emptyList()
+    private var bookmarks: List<String> = emptyList()
+    private var lastCfi: String? = null
+    private var lastPage = -1
+    /** A `goTo`/`goToFraction` with an id, answered with `seeked` after its `relocate`. */
+    private var seekId: Int? = null
+    /** The open's time, for the bench (open to first page drawn). */
+    private var openAt = 0L
+
+    init {
+        view.listener = object : PdfPageView.Listener {
+            override fun onTap(x: Double, y: Double) { sessionId?.let { _events.emit(FromWeb.Tap(sessionId = it, x = x, y = y)) } }
+            override fun onSettled() = relocate()
+            override fun onPainted() {
+                val sid = sessionId ?: return
+                Probe.ev("pdf_painted", "ms=${android.os.SystemClock.uptimeMillis() - openAt}")
+                _events.emit(FromWeb.Painted(sessionId = sid))
+            }
+        }
+    }
+
+    override fun send(m: ToWeb) { main.post { handle(m) } }
+
+    private fun handle(m: ToWeb) {
+        try {
+            when (m) {
+                is ToWeb.Open -> open(m)
+                is ToWeb.Close -> close()
+                is ToWeb.Next -> view.turn(1)
+                is ToWeb.Prev -> view.turn(-1)
+                is ToWeb.GoTo -> { goTo(m.target); seek(m.id) }
+                is ToWeb.GoToFraction -> { view.goToPage(PdfProgress.pageAt(m.fraction, view.pageCount)); seek(m.id) }
+                is ToWeb.GoToOffset -> view.goToPage(m.sectionIndex)
+                is ToWeb.GoToText -> view.goToPage(m.sectionIndex)
+                is ToWeb.SetSettings -> apply(m.settings)
+                is ToWeb.SetBookmarks -> if (m.sessionId == sessionId) {
+                    bookmarks = m.cfis
+                    _events.emit(FromWeb.PageBookmarks(sessionId = m.sessionId, cfis = onPage(view.currentPage())))
+                }
+                is ToWeb.TextOffsets -> if (m.sessionId == sessionId) {
+                    _events.emit(FromWeb.TextOffsets(sessionId = m.sessionId, id = m.id, offsets = m.cfis.map { c -> PdfLocator.parse(c)?.let { listOf(it.page, 0) } ?: listOf(-1, -1) }))
+                }
+                is ToWeb.Ping -> _events.emit(FromWeb.Pong(id = m.id))
+                // C-118 parts 4 and 5 (selection, highlights, search highlight) and EPUB-only messages: nothing to do.
+                else -> Unit
+            }
+        } catch (e: Exception) { // never let a message crash the app (R-002)
+            Log.w("EPR", "pdf: ${m::class.simpleName} failed: $e")
+        }
+    }
+
+    private fun open(m: ToWeb.Open) {
+        close()
+        val sid = m.sessionId
+        val book = books.pdfBook(sid) ?: run {
+            _events.emit(FromWeb.Error(sessionId = sid, kind = "open", message = "no such PDF session")); return
+        }
+        sessionId = sid
+        openAt = android.os.SystemClock.uptimeMillis()
+        apply(m.settings)
+        openJob = scope.launch {
+            try {
+                val doc = book.document
+                val sizes = doc.pageSizes()
+                val tree = try { doc.outline() } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                if (sessionId != sid) return@launch
+                outline = tree.flatten()
+                toc = outline.map { TocItem(label = it.title, href = if (it.page >= 0) "pdf:p=${it.page}" else "", depth = it.depth, missing = it.page < 0, index = it.page) }
+                _events.emit(
+                    FromWeb.Opened(
+                        sessionId = sid, identifier = book.identifier, title = book.title, authors = book.authors, dir = "ltr",
+                        fixedLayout = true, sections = sizes.size, toc = toc, sizes = PdfProgress.sectionSizes(sizes.size),
+                    ),
+                )
+                val start = m.position?.let { PdfLocator.parse(it) }?.let { it as? PdfLocator.Position ?: PdfLocator.Position(it.page) }
+                view.show(doc, sizes, start)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("EPR", "pdf open failed: $e")
+                if (sessionId == sid) _events.emit(FromWeb.Error(sessionId = sid, kind = "open", message = e.message ?: e.toString()))
+            }
+        }
+    }
+
+    private fun close() {
+        openJob?.cancel(); openJob = null
+        sessionId = null
+        toc = emptyList(); outline = emptyList(); bookmarks = emptyList()
+        lastCfi = null; lastPage = -1; seekId = null
+        view.close()
+    }
+
+    fun destroy() { close(); view.destroy(); scope.cancel() }
+
+    private fun apply(s: WebSettings) {
+        view.applySettings(scroll = s.flow == "scrolled", rtl = s.swipeDirection == "rtl", animated = s.pageAnimation != "none")
+    }
+
+    /** A contents entry or a stored locator: a position goes exactly there, a range or a bare page to the page's top. */
+    private fun goTo(target: String) {
+        when (val l = PdfLocator.parse(target)) {
+            is PdfLocator.Position -> if (target.contains(";z=")) view.goTo(l) else view.goToPage(l.page)
+            is PdfLocator.Range -> view.goToPage(l.page)
+            null -> Log.w("EPR", "pdf: not a pdf locator: ${target.take(80)}")
+        }
+    }
+
+    private fun seek(id: Int?) { if (id != null) seekId = id; relocate(force = true) }
+
+    private fun onPage(page: Int) = bookmarks.filter { PdfLocator.parse(it)?.page == page }
+
+    /** The position, as the controller stores and shows it; sent when it changed (or for a seek). */
+    private fun relocate(force: Boolean = false) {
+        val sid = sessionId ?: return
+        val pos = view.position() ?: return
+        val page = view.currentPage()
+        val cfi = pos.toString()
+        if (cfi != lastCfi || page != lastPage || force) {
+            lastCfi = cfi; lastPage = page
+            val n = view.pageCount
+            val marks = onPage(page)
+            _events.emit(
+                FromWeb.Relocate(
+                    sessionId = sid, cfi = cfi, fraction = PdfProgress.fraction(page, n), sectionIndex = page, tocHref = tocHref(page),
+                    page = 1, pages = 1, bookmarks = marks.ifEmpty { null }, textOffset = 0, textEnd = 0,
+                ),
+            )
+        }
+        seekId?.let { seekId = null; _events.emit(FromWeb.Seeked(sessionId = sid, id = it)) }
+    }
+
+    /** The contents entry the page belongs to: the last one (in reading order) starting on or before it. */
+    private fun tocHref(page: Int): String? {
+        var best: PdfOutlineEntry? = null
+        for (e in outline) if (e.page in 0..page && (best == null || e.page >= best.page)) best = e
+        return best?.let { "pdf:p=${it.page}" }
+    }
+
+    /** Tests and the bench: the view's last turn time (ms), or -1. */
+    val lastTurnMs: Long get() = view.lastTurnMs
+}

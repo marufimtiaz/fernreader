@@ -34,8 +34,8 @@ import java.io.File
 /**
  * C-118 (1), with the real engine (PDFium): PDFs placed in a library folder are found and listed like EPUBs, with the
  * title and author from their metadata (else the file name) and the first page as the cover; a password-protected PDF
- * is a scan failure with its own reason; tapping a PDF before the reader view exists (part 2) says so and stays in the
- * library. The PDFs are generated (TestPdfs).
+ * is a scan failure with its own reason; tapping a listed PDF opens it in the PDF page view (part 2). The PDFs are
+ * generated (TestPdfs).
  */
 @RunWith(AndroidJUnit4::class)
 class PdfLibraryImportTest {
@@ -70,6 +70,7 @@ class PdfLibraryImportTest {
             assertEquals("Zq C118 Titled Paper", ok.document.metadata.title)
             assertEquals("Zq C118 Author", ok.document.metadata.author)
             assertEquals(300f, ok.document.pageSize(0).width, 0.5f)
+            assertEquals(List(3) { app.fernreader.core.pdf.PdfSize(300f, 400f) }, ok.document.pageSizes()) // no page parsed
             assertTrue(ok.document.text(1), ok.document.text(1).contains("Page 2"))
         } finally { ok.document.close() }
         assertEquals(PdfOpenResult.PasswordRequired, graph.pdf.open(File(dir, "zq-c118-locked.pdf").path))
@@ -111,16 +112,17 @@ class PdfLibraryImportTest {
             assertTrue("paper pixel ${Integer.toHexString(paper)}", Color.red(paper) > 240 && Color.green(paper) > 240 && Color.blue(paper) > 240)
         }
 
-        // On screen: the library lists it by its title; a tap says PDF reading is coming and stays in the library.
+        // On screen: the library lists it by its title; a tap opens it in the PDF page view.
         ActivityScenario.launch(MainActivity::class.java).use { sc ->
             lateinit var a: MainActivity
             sc.onActivity { a = it }
             withTimeout(15_000) { a.library.ui.first { it.loaded && it.books.any { b -> b.id == titled.id } } }
             assertTrue("title shown", waitFresh(5_000) { device.hasObject(By.text("Zq C118 Titled Paper")) })
             device.findObject(By.text("Zq C118 Titled Paper")).click()
-            delay(1_000)
-            sc.onActivity { assertEquals(Route.Library, it.nav.top) }
-            assertTrue("still listed after the tap", device.hasObject(By.text("Zq C118 Titled Paper")))
+            withTimeout(10_000) { a.controller.state.first { it.pdf && !it.loading } }
+            sc.onActivity { assertEquals(Route.Reader, it.nav.top) }
+            assertEquals("Zq C118 Titled Paper", a.controller.state.value.title)
+            sc.onActivity { it.goBack() }
         }
     }
 }
