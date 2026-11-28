@@ -81,6 +81,7 @@ android {
     sourceSets.getByName("androidTest").assets.directories += "../core/data/src/jvmTest/resources/backup"
     // C-118: the generated test PDFs (TestPdfs) shared with core:pdf and core:data tests.
     sourceSets.getByName("androidTest").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
+    sourceSets.getByName("test").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

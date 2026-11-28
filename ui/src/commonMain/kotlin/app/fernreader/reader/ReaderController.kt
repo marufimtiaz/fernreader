@@ -6,6 +6,7 @@ import app.fernreader.core.data.AnnotationStyle
 import app.fernreader.core.data.Bookmark
 import app.fernreader.core.data.HighlightColors
 import app.fernreader.core.data.BookmarkPort
+import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.LibraryRepository
 import app.fernreader.core.data.OpenedBookInfo
 import app.fernreader.core.data.PositionWriter
@@ -112,6 +113,8 @@ data class ReaderUiState(
     val goToPageVisible: Boolean = false,
     val error: ReaderError? = null,
     val source: SourceRef? = null,
+    /** C-118: the open book is a PDF, shown by the PDF page view instead of the WebView. */
+    val pdf: Boolean = false,
 )
 
 /**
@@ -160,6 +163,11 @@ class ReaderController(
      * passes its background-priority threads. Empty: the calling coroutine's dispatcher.
      */
     private val background: CoroutineContext = EmptyCoroutineContext,
+    /**
+     * C-118: the PDF page view, which speaks the same protocol as the WebView [reader]; a book the opener reports as a
+     * PDF is shown there. Null: no PDF view (tests that do not care); a PDF then opens in [reader] like any book.
+     */
+    private val pdfReader: ReaderPort? = null,
 ) {
     /**
      * [map] is the opened book's (M8: its ChunkMap when a huge document was split): every CFI, section index and text
@@ -169,6 +177,8 @@ class ReaderController(
     private class Session(
         val id: String, val ref: SourceRef, val cdDigest: String, val size: Long, val hadPosition: Boolean,
         val map: PositionMap = PositionMap.Identity,
+        /** C-118: a PDF, shown by the PDF page view. */
+        val pdf: Boolean = false,
     ) {
         var bookId: String? = null
         var last: PositionWriter.Update? = null
@@ -245,6 +255,8 @@ class ReaderController(
     /** C-073: where the dragged slider would land (chapter and page); null when it is not dragged. */
     val seekPreview: StateFlow<SeekPreview?> = _seekPreview
     private var session: Session? = null
+    /** C-118: the view that shows the open book (the WebView [reader], or [pdfReader] for a PDF); messages go there. */
+    private var readerView: ReaderPort = reader
     private var openJob: Job? = null
     private var closing: Job? = null
     private var seeks = 0
@@ -327,8 +339,10 @@ class ReaderController(
     }
 
     init {
-        scope.launch {
-            reader.events.collect { m ->
+        // C-118: each view's events count only while it shows the book (a WebView error never reaches an open PDF).
+        for (source in listOfNotNull(reader, pdfReader)) scope.launch {
+            source.events.collect { m ->
+                if (source !== readerView) return@collect
                 try {
                     on(m)
                 } catch (e: CancellationException) {
@@ -385,12 +399,16 @@ class ReaderController(
             when (r) {
                 is OpenResult.Failed -> _state.update { it.copy(loading = false, error = ReaderError.Open(r.reason)) }
                 is OpenResult.Ok -> try {
-                    val s = Session(r.sessionId, ref, r.cdDigest, r.size, hadPosition = saved != null, map = r.map).also { it.bookId = known }
-                    reader.isReady.first { it }
+                    val pdf = r.format == BookFormat.PDF && pdfReader != null
+                    val s = Session(r.sessionId, ref, r.cdDigest, r.size, hadPosition = saved != null, map = r.map, pdf = pdf).also { it.bookId = known }
+                    val p = if (pdf) pdfReader!! else reader
+                    if (pdf) _state.update { it.copy(pdf = true) } // the PDF view takes the WebView's place (ReaderSurface)
+                    p.isReady.first { it }
                     settingsLoaded.await()
+                    readerView = p
                     session = s
                     probe.ev("open_sent", ref.key)
-                    reader.send(ToWeb.Open(sessionId = s.id, position = saved?.cfi?.let(s.map::cfiToVirtual), texts = texts, settings = web(),
+                    readerView.send(ToWeb.Open(sessionId = s.id, position = saved?.cfi?.let(s.map::cfiToVirtual), texts = texts, settings = web(),
                         continued = (s.map as? ChunkMap)?.continuedSections?.takeIf { it.isNotEmpty() }))
                 } catch (e: CancellationException) {
                     release(r.sessionId)
@@ -467,7 +485,7 @@ class ReaderController(
             }
             // The search index starts last, so its text pass never competes with the first page or the stats (5.1).
             try {
-                if (session === s) search?.ensureIndex(id, s.cdDigest, s.id)
+                if (session === s && !s.pdf) search?.ensureIndex(id, s.cdDigest, s.id) // C-118: PDF search is part 5
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -487,7 +505,7 @@ class ReaderController(
         val key = s.countKey ?: return
         if (session !== s) return
         if (!screenPagesShown()) {
-            if (s.countAsked == gen) { s.countAsked = -1; reader.send(ToWeb.CountPages(sessionId = s.id, gen = gen, run = false)) }
+            if (s.countAsked == gen) { s.countAsked = -1; readerView.send(ToWeb.CountPages(sessionId = s.id, gen = gen, run = false)) }
             return
         }
         if (s.countAsked == gen || s.countStored == gen) return
@@ -509,7 +527,7 @@ class ReaderController(
                 totals.onCounts(FromWeb.PageCounts(sessionId = s.id, gen = gen, linear = stored.linear, counts = stored.counts, done = true))
             } else {
                 s.countAsked = gen
-                reader.send(ToWeb.CountPages(sessionId = s.id, gen = gen, run = true))
+                readerView.send(ToWeb.CountPages(sessionId = s.id, gen = gen, run = true))
             }
         }
     }
@@ -558,7 +576,7 @@ class ReaderController(
         val id = ++seeks
         s.seekSent = id.takeIf { _seekPreview.value != null }
         probe.ev("seek_cmd", "$fraction")
-        reader.send(ToWeb.GoToFraction(fraction = fraction.coerceIn(0.0, 1.0), id = id))
+        readerView.send(ToWeb.GoToFraction(fraction = fraction.coerceIn(0.0, 1.0), id = id))
     }
 
     /** Releases a session that never became [session] (the open was cancelled); never throws. */
@@ -583,7 +601,7 @@ class ReaderController(
         bookNumbers.reset(); fixedLayoutBook.value = false
         _state.value = ReaderUiState(); _seekPreview.value = null; _contentsDrag.value = null
         if (s == null) return
-        reader.send(ToWeb.Close())
+        readerView.send(ToWeb.Close())
         s.bookId?.let { id -> runCatching { search?.bookClosed(id) } } // an unfinished index is finished later (idle job)
         closing = closeScope.launch {
             try {
@@ -631,7 +649,7 @@ class ReaderController(
         if (web(before) != web(next)) {
             // C-110: Extra dim only repaints the page; nothing moves, so no layout change to pin the page number across
             if (web(before).copy(dim = 1.0) != web(next).copy(dim = 1.0)) { bookNumbers.pinHere(); probe.ev("layout_change", "") }
-            reader.send(ToWeb.SetSettings(settings = web()))
+            readerView.send(ToWeb.SetSettings(settings = web()))
         }
         saveJob?.cancel()
         saveJob = closeScope.launch {
@@ -645,7 +663,7 @@ class ReaderController(
         if (value == landscape) return
         val before = web()
         landscape = value
-        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "flow"); reader.send(ToWeb.SetSettings(settings = web())) }
+        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "flow"); readerView.send(ToWeb.SetSettings(settings = web())) }
     }
 
     /**
@@ -657,7 +675,7 @@ class ReaderController(
         topInset = value
         bookNumbers.pinHere()
         probe.ev("layout_change", "topInset")
-        reader.send(ToWeb.SetSettings(settings = web()))
+        readerView.send(ToWeb.SetSettings(settings = web()))
     }
 
     /**
@@ -668,7 +686,7 @@ class ReaderController(
         if (value == _systemDark.value) return
         val before = web()
         _systemDark.value = value
-        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "systemDark"); reader.send(ToWeb.SetSettings(settings = web())) }
+        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "systemDark"); readerView.send(ToWeb.SetSettings(settings = web())) }
     }
 
     /**
@@ -683,7 +701,7 @@ class ReaderController(
         _powerSave.value = value
         if (saving() == wasSaving) return
         probe.ev("battery_saving", "${saving()}")
-        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "batterySaver"); reader.send(ToWeb.SetSettings(settings = web())) }
+        if (web() != before) { bookNumbers.pinHere(); probe.ev("layout_change", "batterySaver"); readerView.send(ToWeb.SetSettings(settings = web())) }
         session?.let { resolveCount(it) }
     }
 
@@ -704,7 +722,10 @@ class ReaderController(
     ) }
 
     /** One page turn through the web side's queue (same path as the bench's `next`/`prev`). */
-    private fun turn(t: PageTurn) = reader.send(if (t == PageTurn.Next) ToWeb.Next() else ToWeb.Prev())
+    private fun turn(t: PageTurn) = readerView.send(if (t == PageTurn.Next) ToWeb.Next() else ToWeb.Prev())
+
+    /** The bench's `next`/`prev`: one turn in whichever view shows the book. */
+    fun turnPage(next: Boolean) = turn(if (next) PageTurn.Next else PageTurn.Prev)
 
     /**
      * Volume keys (F-032, C-005), called by the activity for every volume key event on the reader route. Returns true
@@ -772,14 +793,14 @@ class ReaderController(
             // C-073: Back during a slider drag cancels it: the controls close (the slider with them), nothing seeks.
             _seekPreview.value != null && s?.seekSent == null && st.chromeVisible -> { cancelSeek(); _state.update { it.copy(chromeVisible = false) }; true }
             // A selection first: Back never reaches the WebView (OnBackInvokedCallback), so it is dismissed here.
-            s?.selection != null -> { s.selection = null; reader.send(ToWeb.ClearSelection()); true }
+            s?.selection != null -> { s.selection = null; readerView.send(ToWeb.ClearSelection()); true }
             st.highlightPicker != null -> { dismissHighlightPicker(); true }
             st.annotationSheet != null -> { closeAnnotationSheet(); true }
-            st.footnoteOpen -> { _state.update { it.copy(footnoteOpen = false) }; reader.send(ToWeb.CloseFootnote()); true }
+            st.footnoteOpen -> { _state.update { it.copy(footnoteOpen = false) }; readerView.send(ToWeb.CloseFootnote()); true }
             st.searchVisible -> { hideSearch(); true }
             st.sheetVisible -> { hideSheet(); true }
             st.tocVisible -> { hideToc(); true }
-            s != null && s.linkDepth > 0 -> { s.linkDepth--; s.pendingBacks++; probe.ev("link_back", "${s.linkDepth}"); reader.send(ToWeb.Back()); true }
+            s != null && s.linkDepth > 0 -> { s.linkDepth--; s.pendingBacks++; probe.ev("link_back", "${s.linkDepth}"); readerView.send(ToWeb.Back()); true }
             else -> false
         }
     }
@@ -916,7 +937,7 @@ class ReaderController(
     fun onBookmarkSelected(b: Bookmark) {
         val s = session ?: return
         _state.update { it.copy(tocVisible = false) }
-        reader.send(ToWeb.GoTo(target = s.map.cfiToVirtual(b.cfi)))
+        readerView.send(ToWeb.GoTo(target = s.map.cfiToVirtual(b.cfi)))
     }
 
     /** Shows the session's list and page marker; [notice] is the confirmation of the change that caused it, if any. */
@@ -938,7 +959,7 @@ class ReaderController(
         s.pagesAsked += want
         val id = ++listRequests
         s.pageRequests[id] = want
-        reader.send(ToWeb.TextOffsets(sessionId = s.id, id = id, cfis = want.map(s.map::cfiToVirtual)))
+        readerView.send(ToWeb.TextOffsets(sessionId = s.id, id = id, cfis = want.map(s.map::cfiToVirtual)))
     }
 
     /** C-083: the book page label of a search hit ([spineIndex], [offset] original), when Book pages are shown. */
@@ -960,7 +981,7 @@ class ReaderController(
         val (index, at) = bookNumbers.goTo(input) ?: return false
         probe.ev("goto_page", "${index + 1}")
         _state.update { it.copy(goToPageVisible = false, chromeVisible = false) }
-        reader.send(ToWeb.GoToOffset(sectionIndex = at.spineIndex, offset = at.offset))
+        readerView.send(ToWeb.GoToOffset(sectionIndex = at.spineIndex, offset = at.offset))
         return true
     }
 
@@ -972,7 +993,7 @@ class ReaderController(
                 port.bookmarks(bookId).collect { list ->
                     if (session !== s) return@collect
                     s.bookmarkList = list
-                    reader.send(ToWeb.SetBookmarks(sessionId = s.id, cfis = list.map { s.map.cfiToVirtual(it.cfi) }))
+                    readerView.send(ToWeb.SetBookmarks(sessionId = s.id, cfis = list.map { s.map.cfiToVirtual(it.cfi) }))
                     publishBookmarks(s)
                 }
             } catch (e: CancellationException) {
@@ -990,7 +1011,7 @@ class ReaderController(
     private fun takeSelection(s: Session): FromWeb.Selection? {
         val sel = s.selection?.takeIf { it.cfi != null } ?: return null
         s.selection = null
-        reader.send(ToWeb.ClearSelection())
+        readerView.send(ToWeb.ClearSelection())
         return sel
     }
 
@@ -1060,14 +1081,14 @@ class ReaderController(
         val w = webAnnotation(s, a)
         if (s.drawn?.get(a.id) == w) return
         s.drawn?.set(a.id, w)
-        reader.send(ToWeb.AddAnnotation(sessionId = s.id, id = w.id, cfi = w.cfi, color = w.color, style = w.style))
+        readerView.send(ToWeb.AddAnnotation(sessionId = s.id, id = w.id, cfi = w.cfi, color = w.color, style = w.style))
     }
 
     private fun eraseAnnotation(s: Session, id: String) {
         val drawn = s.drawn
         if (drawn != null && id !in drawn) return
         drawn?.remove(id)
-        reader.send(ToWeb.RemoveAnnotation(sessionId = s.id, id = id))
+        readerView.send(ToWeb.RemoveAnnotation(sessionId = s.id, id = id))
     }
 
     /**
@@ -1089,10 +1110,10 @@ class ReaderController(
                     val drawn = s.drawn
                     if (drawn == null) {
                         s.drawn = web
-                        reader.send(ToWeb.SetAnnotations(sessionId = s.id, items = web.values.toList()))
+                        readerView.send(ToWeb.SetAnnotations(sessionId = s.id, items = web.values.toList()))
                     } else {
-                        for ((id, w) in web) if (drawn[id] != w) { drawn[id] = w; reader.send(ToWeb.AddAnnotation(sessionId = s.id, id = id, cfi = w.cfi, color = w.color, style = w.style)) }
-                        for (id in drawn.keys - web.keys) { drawn.remove(id); reader.send(ToWeb.RemoveAnnotation(sessionId = s.id, id = id)) }
+                        for ((id, w) in web) if (drawn[id] != w) { drawn[id] = w; readerView.send(ToWeb.AddAnnotation(sessionId = s.id, id = id, cfi = w.cfi, color = w.color, style = w.style)) }
+                        for (id in drawn.keys - web.keys) { drawn.remove(id); readerView.send(ToWeb.RemoveAnnotation(sessionId = s.id, id = id)) }
                     }
                     _state.update { st ->
                         val sheet = st.annotationSheet?.let { sh -> list.firstOrNull { it.id == sh.id }?.let { a -> sh.copy(color = a.color, style = a.style) } }
@@ -1217,7 +1238,7 @@ class ReaderController(
     fun onAnnotationSelected(a: Annotation) {
         val s = session ?: return
         _state.update { it.copy(tocVisible = false) }
-        reader.send(ToWeb.GoTo(target = s.map.cfiToVirtual(a.cfi)))
+        readerView.send(ToWeb.GoTo(target = s.map.cfiToVirtual(a.cfi)))
     }
 
     /** The colour row: the new annotation takes [color], which becomes the default for the next one. */
@@ -1252,14 +1273,14 @@ class ReaderController(
     fun onTocSelected(item: TocItem) {
         if (item.missing) { _state.update { it.copy(notice = Notice.MissingTarget) }; return }
         _state.update { it.copy(tocVisible = false) }
-        reader.send(ToWeb.GoTo(target = item.href))
+        readerView.send(ToWeb.GoTo(target = item.href))
     }
 
     /** F-050: jump to a search hit ([p] in original coordinates) and highlight it until the next jump. */
     fun goToText(p: TextPos, length: Int, needle: String) {
         val s = session ?: return
         val v = s.map.textToVirtual(p)
-        reader.send(ToWeb.GoToText(sectionIndex = v.spineIndex, offset = v.offset, length = length, needle = needle))
+        readerView.send(ToWeb.GoToText(sectionIndex = v.spineIndex, offset = v.offset, length = length, needle = needle))
     }
 
     private suspend fun on(m: FromWeb) {
@@ -1267,7 +1288,7 @@ class ReaderController(
         when (m) {
             is FromWeb.Opened -> if (m.sessionId == s.id) {
                 val identity = BookIdentity.of(m.identifier, s.cdDigest)
-                val rec = library.recordOpened(OpenedBookInfo(identity, m.title, m.authors, s.ref, s.size))
+                val rec = library.recordOpened(OpenedBookInfo(identity, m.title, m.authors, s.ref, s.size, if (s.pdf) BookFormat.PDF else BookFormat.EPUB))
                 s.bookId = rec.bookId
                 if (session !== s) return // closed (or another book opened) while recording
                 searcher.bookKnown()
@@ -1276,7 +1297,7 @@ class ReaderController(
                 if (!s.hadPosition) rec.position?.let {
                     val id = ++seeks
                     s.seek = id
-                    reader.send(ToWeb.GoTo(target = s.map.cfiToVirtual(it.cfi), id = id))
+                    readerView.send(ToWeb.GoTo(target = s.map.cfiToVirtual(it.cfi), id = id))
                 }
                 s.sections = m.sections
                 s.sizes = m.sizes

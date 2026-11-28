@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.delay
 
-data class OpenedBookInfo(val identityKey: String, val title: String, val authors: List<String>, val source: SourceRef, val size: Long)
+/** [format]: C-118, [BookFormat.EPUB] or [BookFormat.PDF]; a book first seen through an open gets it. */
+data class OpenedBookInfo(val identityKey: String, val title: String, val authors: List<String>, val source: SourceRef, val size: Long, val format: String = BookFormat.EPUB)
 data class OpenRecord(val bookId: String, val position: ReadingPositionEntity?)
 
 /** F-015 / F-021: what the details sheet shows. */
@@ -67,7 +68,7 @@ class LibraryRepository(
         val session = info.source is SourceRef.Content && !grantPersisted(info.source.key)
         val id = db.libraryDao().recordOpened(
             info.identityKey, info.title, info.authors.joinToString("\n"), info.source.key, info.size, clock.now(),
-            source = if (session) "session" else "opened",
+            source = if (session) "session" else "opened", format = info.format,
         )
         return OpenRecord(id, db.positionDao().get(id))
     }

@@ -38,7 +38,6 @@ import androidx.lifecycle.lifecycleScope
 import app.fernreader.bench.BenchCommands
 import app.fernreader.bench.BenchMarker
 import app.fernreader.bench.Probe
-import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.SourceRef
 import app.fernreader.library.LibraryState
 import app.fernreader.library.releaseCoverMemory
@@ -61,7 +60,6 @@ import app.fernreader.reader.contents.contentsEdgeSwipe
 import app.fernreader.reader.SelectionAction
 import app.fernreader.reader.SelectionActionHandler
 import app.fernreader.reader.TextActions
-import app.fernreader.reader.bridge.ToWeb
 import app.fernreader.reader.bridge.WebTexts
 import app.fernreader.ui.App
 import app.fernreader.ui.Copy
@@ -73,6 +71,9 @@ private const val MAX_BACKUP_BYTES = 16 shl 20
 
 class MainActivity : ComponentActivity() {
     lateinit var reader: ReaderEngine
+        private set
+    /** C-118: the PDF page view's engine (a PDF opens there instead of the WebView). */
+    lateinit var pdfReader: app.fernreader.pdf.PdfReaderEngine
         private set
     lateinit var controller: ReaderController
         private set
@@ -96,6 +97,8 @@ class MainActivity : ComponentActivity() {
     private var watch: FileWatch? = null
     private val probe = EventProbe { n, x -> Probe.ev(n, x) }
     private var webViewTooOld by mutableStateOf(false)
+    /** C-118: the open book is a PDF (its own surface); a StateFlow, so a page turn does not recompose the root. */
+    private lateinit var pdfFlag: kotlinx.coroutines.flow.StateFlow<Boolean>
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -172,6 +175,7 @@ class MainActivity : ComponentActivity() {
         // Decided before the first frame, so neither screen flashes (F-001).
         nav = Navigator(if (access.granted()) Route.Library else Route.Onboarding)
         reader = ReaderEngine(this, graph.server)
+        pdfReader = app.fernreader.pdf.PdfReaderEngine(this, graph.opener, tapZones = { controller.settings.value.tapZones })
         controller = ReaderController(
             reader, graph.opener, graph.library, graph.positions, lifecycleScope, WebTexts(Copy.missingPart, Copy.nextChapter, Copy.previousChapter, Copy.nextChapterUntitled, Copy.previousChapterUntitled), probe,
             settingsStore = graph.settings,
@@ -184,6 +188,7 @@ class MainActivity : ComponentActivity() {
             bookFile = { watch?.unchanged() ?: true },
             closeScope = graph.appScope, // onDestroy's close-out must not run on the already-cancelled lifecycleScope
             background = graph.background, // C-113 (b): the stored screen-page counts
+            pdfReader = pdfReader, // C-118
         )
         // F-060: our selection menu items act on the selection the controller last heard of.
         reader.selectionLabels = { a ->
@@ -229,6 +234,7 @@ class MainActivity : ComponentActivity() {
         })
         // Only what the window depends on (a StateFlow drops equal values): a page turn (new location) neither recomposes
         // the root below nor touches the window (I2, P-026).
+        pdfFlag = controller.state.map { it.pdf }.stateIn(lifecycleScope, SharingStarted.Eagerly, false)
         val windowInputs = controller.state.map(ReaderWindowInputs::of)
             .stateIn(lifecycleScope, SharingStarted.Eagerly, ReaderWindowInputs.of(controller.state.value))
         controller.setSystemDark(resources.configuration.systemDark()) // C-105: before the first open, so no light flash
@@ -248,6 +254,7 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(mode) { withContext(Dispatchers.IO) { app.fernreader.settings.AppThemeCache.write(this@MainActivity, mode) } }
             val dateFormat = androidx.compose.runtime.remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT) } // bookmark dates (F-041)
             val inReader = nav.top == Route.Reader
+            val pdfShown by pdfFlag.collectAsState()
             // C-108 (e): a screen over the reader (settings, details) stores the newest position at once.
             androidx.compose.runtime.LaunchedEffect(inReader) { if (!inReader) controller.flushPosition() }
             // P-015: the reader's window (bars hidden: a system insets animation that redraws every frame) is applied one
@@ -267,9 +274,13 @@ class MainActivity : ComponentActivity() {
             Box {
                 App(
                     dark = dark, webViewTooOld = webViewTooOld, nav = nav, library = library, reader = controller, probe = probe,
-                    readerSurface = { ReaderSurface(reader, covered = nav.top != Route.Reader, background = theme.background, fullscreen = rs.fullscreen, loading = { controller.state.value.loading }, onTopInset = controller::setTopInset, pageGestures = pageGestures) },
+                    readerSurface = {
+                        // C-118: a PDF shows in the PDF page view over the WebView, which stays attached (alpha 0: no draws).
+                        ReaderSurface(reader, covered = nav.top != Route.Reader, background = theme.background, fullscreen = rs.fullscreen, loading = { controller.state.value.let { it.loading || it.pdf } }, onTopInset = controller::setTopInset, pageGestures = pageGestures)
+                        if (pdfShown) app.fernreader.reader.PdfSurface(pdfReader, background = theme.background, fullscreen = rs.fullscreen, pageGestures = pageGestures)
+                    },
                     fonts = fonts, formatDate = { ms -> dateFormat.format(java.util.Date(ms)) },
-                    onOpenPicker = { pick.launch(arrayOf("application/epub+zip", "application/octet-stream")) },
+                    onOpenPicker = { pick.launch(arrayOf("application/epub+zip", "application/pdf", "application/octet-stream")) },
                     onGrantAccess = access::request, onLeave = ::finish,
                     onOpen = ::openBook, onBack = { goBack() }, onRescan = graph.scans::rescan,
                     onLibraryShown = graph.scans::onViewShown,
@@ -293,8 +304,8 @@ class MainActivity : ComponentActivity() {
             BenchCommands.register("openPath") { openBook(SourceRef.File(it)) }
             BenchCommands.register("back") { backKeyAt = SystemClock.uptimeMillis(); goBack() }
             BenchCommands.register("rescan") { graph.scans.rescan() }
-            BenchCommands.register("next") { reader.send(ToWeb.Next()) }
-            BenchCommands.register("prev") { reader.send(ToWeb.Prev()) }
+            BenchCommands.register("next") { controller.turnPage(next = true) }
+            BenchCommands.register("prev") { controller.turnPage(next = false) }
             BenchCommands.register("toc") { controller.showToc() }
             // M4: display settings, rotation, chapter ends (bench/groups/action.sh, pagetotal.sh)
             BenchCommands.register("fontStep") { d -> controller.updateSettings { it.stepFont(d.trim().toIntOrNull() ?: 1) } }
@@ -441,13 +452,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun openBook(ref: SourceRef) {
-        // C-118 part 1: PDFs are listed, but the PDF reader view comes with part 2; until then say so, never open the
-        // WebView reader on a PDF. An open-with of a PDF leaves the app on the library.
-        if (isPdf(ref)) {
-            Probe.ev("pdf_not_yet", ref.key)
-            android.widget.Toast.makeText(this, Copy.pdfReadingSoon, android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
         if (webViewTooOld) return
         Probe.ev("tap_book", ref.key)
         watch?.stop()
@@ -456,15 +460,6 @@ class MainActivity : ComponentActivity() {
         (application as EpubReaderApp).graph.covers.setPaused(true)
         releaseCoverMemory(this)
         if (nav.top != Route.Reader) nav.push(Route.Reader)
-    }
-
-    /** A PDF by its name (library paths, file:// opens) or, for a content:// open, by its type (one cheap binder call). */
-    private fun isPdf(ref: SourceRef): Boolean = when (ref) {
-        is SourceRef.File -> BookFormat.isPdfName(ref.path)
-        is SourceRef.Content -> {
-            val uri = Uri.parse(ref.uri)
-            runCatching { contentResolver.getType(uri) }.getOrNull() == "application/pdf" || BookFormat.isPdfName(uri.lastPathSegment ?: "")
-        }
     }
 
     /**
@@ -495,7 +490,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** F-013: an EPUB opened from another app (file manager, browser, mail). Back returns to that app. */
+    /** F-013: an EPUB or (C-118) a PDF opened from another app (file manager, browser, mail). Back returns to that app. */
     private fun openFromIntent(intent: Intent?, cold: Boolean): Boolean {
         if (intent?.action != Intent.ACTION_VIEW) return false
         val uri = intent.data ?: return false
@@ -654,6 +649,7 @@ class MainActivity : ComponentActivity() {
         watch?.stop()
         controller.close()
         reader.destroy()
+        pdfReader.destroy()
         super.onDestroy()
     }
 }

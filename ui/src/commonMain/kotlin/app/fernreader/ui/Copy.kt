@@ -69,7 +69,7 @@ object Copy {
     }
     fun added(n: Int, collection: String) = "Added ${books(n)} to “$collection”"
     const val openBook = "Open book"
-    const val libraryEmpty = "No books found on this device yet. Rescan after adding EPUB files, or open one directly."
+    const val libraryEmpty = "No books found on this device yet. Rescan after adding EPUB or PDF files, or open one directly."
     const val looking = "Looking for books…"
     const val searchHint = "Search title or author"
     /** C-077 top bar: content descriptions and tooltips of its icons. */
@@ -92,8 +92,6 @@ object Copy {
         app.fernreader.library.LibrarySort.TITLE -> "Title"
         app.fernreader.library.LibrarySort.AUTHOR -> "Author"
     }
-    /** C-118 part 1: PDFs are listed, but the PDF reader view comes with part 2. */
-    const val pdfReadingSoon = "PDF reading is coming soon."
     fun failReason(name: String) = when (name) {
         "NOT_A_ZIP" -> "Not an EPUB file (not a zip archive)"
         "DAMAGED_ARCHIVE" -> "Damaged or incomplete archive"
@@ -107,7 +105,7 @@ object Copy {
     /** Shared-storage folders without the device prefix ("/storage/emulated/0/Download" → "Download"). */
     fun displayFolder(folder: String) = folder.replace(Regex("^/storage/emulated/\\d+/?"), "").ifEmpty { "/" }
     const val onboardingTitle = "Find your books"
-    const val onboardingBody = "To list the EPUB books on this device automatically, the app needs permission to read all files. Books are only read, never uploaded or changed."
+    const val onboardingBody = "To list the EPUB and PDF books on this device automatically, the app needs permission to read all files. Books are only read, never uploaded or changed."
     const val onboardingGrant = "Allow access"
     const val onboardingPicker = "Open a single book"
     const val onboardingLeave = "Leave"
@@ -426,6 +424,7 @@ object Copy {
         OpenFailure.NO_ACCESS -> "This book can't be opened. The file may have been moved or deleted, or access to it was removed."
         OpenFailure.NOT_A_ZIP -> "This file isn't an EPUB book."
         OpenFailure.DAMAGED -> "This book file is damaged and can't be opened."
+        OpenFailure.PDF_PASSWORD -> "This PDF is password-protected. Protected PDFs can't be opened yet."
     }
     // --- C-083 book pages ---
     const val pageNumbersBookPages = "Book pages"

@@ -20,6 +20,8 @@ interface Sources {
     /** May throw anything a provider throws; [BookOpener] maps every failure to an OpenResult. */
     fun open(ref: SourceRef): OpenedSource
     fun stamp(ref: SourceRef): String
+    /** The file's name as the user knows it (a PDF without a title shows it, C-118); the path's last part by default. */
+    fun displayName(ref: SourceRef): String = ref.key.substringAfterLast('/')
 }
 
 /**
@@ -34,6 +36,32 @@ class BookSources(private val context: Context) : Sources {
             OpenedSource(openFileSource(f.path), f.length())
         }
         is SourceRef.Content -> openContent(Uri.parse(ref.uri))
+    }
+
+    override fun displayName(ref: SourceRef): String = when (ref) {
+        is SourceRef.File -> ref.path.substringAfterLast('/')
+        is SourceRef.Content -> runCatching {
+            context.contentResolver.query(Uri.parse(ref.uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        }.getOrNull() ?: Uri.parse(ref.uri).lastPathSegment?.substringAfterLast('/') ?: ref.key.substringAfterLast('/')
+    }
+
+    /**
+     * C-118: a read-only descriptor of a PDF for PDFium, which reads it by position: a file's own, a provider's when it
+     * can seek, else (a pipe) a copy in cacheDir/opened/ like an EPUB's.
+     */
+    fun pdfDescriptor(ref: SourceRef): ParcelFileDescriptor = when (ref) {
+        is SourceRef.File -> ParcelFileDescriptor.open(File(ref.path), ParcelFileDescriptor.MODE_READ_ONLY)
+        is SourceRef.Content -> {
+            val uri = Uri.parse(ref.uri)
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException(ref.uri)
+            if (pfd.statSize >= 0) pfd else {
+                val dir = File(context.cacheDir, "opened").apply { mkdirs() }
+                val f = File(dir, sha256Hex(uri.toString().encodeToByteArray()).take(16) + ".pdf")
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input -> f.outputStream().use { input.copyTo(it) } }
+                ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+        }
     }
 
     /** Changes when the file's content may have changed (used to decide whether a warm session can be reused). */

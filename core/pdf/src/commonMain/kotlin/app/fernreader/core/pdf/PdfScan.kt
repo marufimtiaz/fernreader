@@ -60,14 +60,21 @@ object PdfTitles {
 object PdfIdentity {
     const val CHUNK = 64 * 1024
 
-    fun of(src: RandomAccessSource): String {
+    fun of(src: RandomAccessSource): String = parts(src).let { (id, digest) -> BookIdentity.of(id, digest) }
+
+    /**
+     * The two halves before they are combined: the identifier (`pdf:` + the first `/ID` element, null without one) and
+     * the content digest. The reader's `opened` carries them as an EPUB's unique identifier and central-directory digest,
+     * so an opened PDF gets the same identity as the scanned file.
+     */
+    fun parts(src: RandomAccessSource): Pair<String?, String> {
         val size = src.size
         val head = src.readFully(0, minOf(size, CHUNK.toLong()).toInt())
         val tailStart = maxOf(CHUNK.toLong(), size - CHUNK)
         val tail = if (size > tailStart) src.readFully(tailStart, (size - tailStart).toInt()) else ByteArray(0)
         val id = documentId(tail) ?: documentId(head)
         val digest = sha256Hex("pdf:$size:".encodeToByteArray() + head + tail)
-        return BookIdentity.of(id?.let { "pdf:$it" }, digest)
+        return id?.let { "pdf:$it" } to digest
     }
 
     /**

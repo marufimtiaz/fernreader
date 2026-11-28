@@ -40,8 +40,8 @@ class BitmapTarget(val bitmap: Bitmap) : PdfRenderTarget {
  * C-118 / ADR 0002: [PdfEngine] over PDFium (io.legere:pdfiumandroid 2.0.3, pinned). PDFium is not thread-safe, so every
  * call runs on one dedicated thread ([thread], made by [BackgroundThreads]; it ends when idle). A document opened at
  * [PdfPriority.BACKGROUND] (scan, covers) lowers that thread to background priority for the length of each call
- * (C-113 b); [PdfPriority.USER] calls (the reader, part 2) run at normal priority. The native libraries load on the
- * first open, on that thread.
+ * (C-113 b); [PdfPriority.USER] calls (the reader) run at normal priority, and a render may name its own priority (the
+ * reader's neighbour pages: background). The native libraries load on the first open, on that thread.
  *
  * PDFium parses untrusted files in our process: every failure while opening is caught and reported as a result (R-002).
  */
@@ -63,21 +63,31 @@ class PdfiumEngine(
         } catch (e: FileNotFoundException) { return@call PdfOpenResult.Unreadable(e.message ?: "not found") } catch (e: SecurityException) {
             return@call PdfOpenResult.Unreadable(e.message ?: "no access")
         }
+        openOn(pfd, password, priority, path)
+    }
+
+    /**
+     * C-118 (2): opens the PDF behind [pfd] (a content:// book from another app or the picker), which the document then
+     * owns: it is closed with the document, or here when the open fails.
+     */
+    suspend fun open(pfd: ParcelFileDescriptor, password: String? = null, priority: PdfPriority = PdfPriority.USER): PdfOpenResult =
+        try { call(priority) { openOn(pfd, password, priority, "fd") } } catch (e: CancellationException) { runCatching { pfd.close() }; throw e }
+
+    /** Engine thread. */
+    private fun openOn(pfd: ParcelFileDescriptor, password: String?, priority: PdfPriority, name: String): PdfOpenResult = try {
+        val doc = if (password == null) core.newDocument(pfd) else core.newDocument(pfd, password)
         try {
-            val doc = if (password == null) core.newDocument(pfd) else core.newDocument(pfd, password)
-            try {
-                val meta = doc.getDocumentMeta()
-                PdfOpenResult.Ok(Document(this, doc, pfd, priority, doc.getPageCount(), PdfMetadata(meta.title, meta.author)))
-            } catch (e: Exception) {
-                doc.close(); throw e
-            }
-        } catch (e: PdfPasswordException) {
-            pfd.close(); PdfOpenResult.PasswordRequired
-        } catch (e: CancellationException) {
-            pfd.close(); throw e
-        } catch (e: Exception) { // IOException "not a PDF / damaged", or anything the binding throws on a hostile file
-            pfd.close(); Log.w("EPR", "pdf open failed: $path: $e"); PdfOpenResult.Damaged(e.message ?: e.toString())
+            val meta = doc.getDocumentMeta()
+            PdfOpenResult.Ok(Document(this, doc, pfd, priority, doc.getPageCount(), PdfMetadata(meta.title, meta.author)))
+        } catch (e: Exception) {
+            doc.close(); throw e
         }
+    } catch (e: PdfPasswordException) {
+        pfd.close(); PdfOpenResult.PasswordRequired
+    } catch (e: CancellationException) {
+        pfd.close(); throw e
+    } catch (e: Exception) { // IOException "not a PDF / damaged", or anything the binding throws on a hostile file
+        pfd.close(); Log.w("EPR", "pdf open failed: $name: $e"); PdfOpenResult.Damaged(e.message ?: e.toString())
     }
 
     private class Document(
@@ -88,7 +98,11 @@ class PdfiumEngine(
         override val pageCount: Int,
         override val metadata: PdfMetadata,
     ) : PdfDocument {
-        /** Recently used pages, kept open: parsing a page is the main cost of its first render (spike). Engine thread only. */
+        /**
+         * Recently used pages, kept open: parsing a page is the main cost of its first render (spike). Reading needs the
+         * visible page(s) and their neighbours, which the reader renders again on a zoom or a tile: in Scroll mode up to
+         * three visible pages and one on each side, so [OPEN_PAGES] holds them all and the oldest closes. Engine thread only.
+         */
         private val pages = object : LinkedHashMap<Int, PdfPage>(8, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PdfPage>): Boolean =
                 (size > OPEN_PAGES).also { if (it) eldest.value.close() }
@@ -105,6 +119,12 @@ class PdfiumEngine(
 
         override suspend fun pageSize(page: Int): PdfSize = call { page(page).let { PdfSize(it.getPageWidthPoint().toFloat(), it.getPageHeightPoint().toFloat()) } }
 
+        /** FPDF_GetPageSizeByIndex for each page: no page is parsed. At 720 dpi, so the sizes keep a tenth of a point. */
+        override suspend fun pageSizes(): List<PdfSize> = call {
+            check(!closed) { "document closed" }
+            (0 until pageCount).map { i -> doc.getPageSize(i, 720).let { PdfSize(it.width / 10f, it.height / 10f) } }
+        }
+
         override suspend fun outline(): List<PdfOutlineItem> = call {
             check(!closed) { "document closed" }
             fun map(l: List<Bookmark>): List<PdfOutlineItem> = l.map { b ->
@@ -113,11 +133,13 @@ class PdfiumEngine(
             map(doc.getTableOfContents())
         }
 
-        override suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport) = call {
-            val bmp = (target as BitmapTarget).bitmap
-            bmp.eraseColor(Color.WHITE)
-            page(page).renderPageBitmap(bmp, -viewport.left, -viewport.top, viewport.drawWidth, viewport.drawHeight)
-        }
+        override suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport, priority: PdfPriority?) =
+            engine.call(priority ?: this.priority) {
+                val bmp = (target as BitmapTarget).bitmap
+                bmp.eraseColor(Color.WHITE)
+                // renderAnnot: the page's own annotations (FPDF_ANNOT), so comments and highlights made elsewhere show.
+                page(page).renderPageBitmap(bmp, -viewport.left, -viewport.top, viewport.drawWidth, viewport.drawHeight, true, false, Color.WHITE, Color.WHITE)
+            }
 
         override suspend fun text(page: Int): String = call {
             page(page).openTextPage().use { t -> t.textPageCountChars().let { n -> if (n <= 0) "" else t.textPageGetText(0, n) ?: "" } }
@@ -158,5 +180,5 @@ class PdfiumEngine(
             PdfRect(minOf(r.left, r.right), pageHeight - maxOf(r.top, r.bottom), maxOf(r.left, r.right), pageHeight - minOf(r.top, r.bottom))
     }
 
-    private companion object { const val OPEN_PAGES = 5 }
+    private companion object { const val OPEN_PAGES = 6 }
 }

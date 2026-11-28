@@ -14,14 +14,20 @@ interface ReaderPort {
     fun send(m: ToWeb)
 }
 
-enum class OpenFailure { NO_ACCESS, NOT_A_ZIP, DAMAGED }
+/** [PDF_PASSWORD]: C-118, a password-protected PDF (out of scope for now: said clearly). */
+enum class OpenFailure { NO_ACCESS, NOT_A_ZIP, DAMAGED, PDF_PASSWORD }
 
 sealed interface OpenResult {
     /**
      * [map]: the opened book's virtual/original position map (M8: its ChunkMap when a huge document was split, else
      * the identity). Every position between the reader and storage goes through it (plan: Global Constraints).
+     * [format]: C-118, [BookFormat.EPUB] (the WebView reader) or [BookFormat.PDF] (the PDF page view); for a PDF,
+     * [cdDigest] is its content digest (PdfIdentity), which with `opened`'s identifier gives the scanner's identity.
      */
-    data class Ok(val sessionId: String, val cdDigest: String, val size: Long, val map: PositionMap = PositionMap.Identity) : OpenResult
+    data class Ok(
+        val sessionId: String, val cdDigest: String, val size: Long, val map: PositionMap = PositionMap.Identity,
+        val format: String = app.fernreader.core.data.BookFormat.EPUB,
+    ) : OpenResult
     data class Failed(val reason: OpenFailure) : OpenResult
 }
 

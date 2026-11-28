@@ -28,7 +28,7 @@ abstract class LibraryDao {
 
     /** Book by identity (created on first sight) + its source; one transaction. Returns the book id. */
     @Transaction
-    open suspend fun recordOpened(identityKey: String, title: String, authors: String, path: String, size: Long, now: Long, source: String = "opened"): String {
+    open suspend fun recordOpened(identityKey: String, title: String, authors: String, path: String, size: Long, now: Long, source: String = "opened", format: String = BookFormat.EPUB): String {
         // C-096: a separate copy's file is that copy, though its content's identity leads to the other entry.
         val id = separateHolder(path, identityKey)?.id ?: byIdentity(identityKey)?.id ?: newId().also {
             insertBook(
@@ -36,6 +36,7 @@ abstract class LibraryDao {
                     id = it, identityKey = identityKey, title = title, sortTitle = MetadataReader.sortKey(title), authors = authors,
                     sortAuthor = authors.substringBefore('\n').lowercase(), language = null, titleDirection = "auto",
                     coverThumb = null, addedAt = now, lastOpenedAt = now, hidden = false, updatedAt = now, deleted = false,
+                    format = format,
                 ),
             )
         }

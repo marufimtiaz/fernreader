@@ -36,15 +36,19 @@ interface PdfDocument {
     val metadata: PdfMetadata
 
     suspend fun pageSize(page: Int): PdfSize
+    /** Every page's size, without parsing the pages (cheap: the reader lays out the whole document from it). */
+    suspend fun pageSizes(): List<PdfSize>
     /** The outline (bookmarks), as a tree; empty when the PDF has none. */
     suspend fun outline(): List<PdfOutlineItem>
 
     /**
      * Draws [page] scaled to [PdfViewport.drawWidth] x [PdfViewport.drawHeight] px into [target], shifted so that page
      * pixel ([PdfViewport.left], [PdfViewport.top]) lands at the target's (0, 0): the whole page when the target is the
-     * draw size, a viewport tile at a zoom when it is smaller. Paper is painted white first.
+     * draw size, a viewport tile at a zoom when it is smaller. Paper is painted white first. The page's own annotations
+     * (comments, highlights made in other apps) are drawn too. [priority] overrides the document's for this call: the
+     * reader renders the visible page at [PdfPriority.USER] and its neighbours at [PdfPriority.BACKGROUND] (C-113 b).
      */
-    suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport)
+    suspend fun render(page: Int, target: PdfRenderTarget, viewport: PdfViewport, priority: PdfPriority? = null)
 
     /** The page's text; char indices into it are what [rects], [charAt] and the `pdf:` range locator use. */
     suspend fun text(page: Int): String
