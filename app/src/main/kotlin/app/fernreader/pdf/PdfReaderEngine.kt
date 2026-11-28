@@ -16,6 +16,7 @@ import app.fernreader.reader.bridge.FromWeb
 import app.fernreader.reader.bridge.ToWeb
 import app.fernreader.reader.bridge.TocItem
 import app.fernreader.reader.bridge.WebSettings
+import app.fernreader.reader.display.PdfPageColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +37,9 @@ import kotlinx.coroutines.launch
  *   [PdfProgress]), then the page at the stored position, `relocate` and, once drawn, `painted`.
  * - `next`/`prev` turn; `goTo` takes a `pdf:` position (page, zoom, offset) or range, or a contents entry (`pdf:p=N`);
  *   `goToFraction` (the slider), `goToOffset` (go to page) and `goToText` (a search hit) go to their page.
- * - `setSettings`: Pages or Scroll, the swipe direction and the turn animation. Text-only settings and themes are
- *   part 3 and are ignored here.
+ * - `setSettings`: Pages or Scroll, the swipe direction and the turn animation; the theme and Extra dim as the page
+ *   paint's colour matrix (C-118 (4), [PdfPageColors]: no render). Text-only settings (font, size, spacing, margins,
+ *   alignment) do not apply to a PDF and are ignored; the settings sheet hides them.
  * - `setBookmarks`/`textOffsets` answer from the `pdf:` locators (page = section, offset 0).
  * - Selection, annotations and search highlights are parts 4 and 5: ignored.
  *
@@ -50,6 +52,8 @@ class PdfReaderEngine(
     private val books: PdfBooks,
     /** F-032: whether tap zones are on (the controller's setting), for the view's instant edge taps. */
     tapZones: () -> Boolean = { false },
+    /** C-107: Battery Saver applies (the controller's), for the view's lighter prefetch. */
+    saving: () -> Boolean = { false },
 ) : ReaderPort {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -58,7 +62,7 @@ class PdfReaderEngine(
     /** Always ready: nothing to load before a book (the engine thread starts with the first PDF). */
     override val isReady: StateFlow<Boolean> = MutableStateFlow(true)
 
-    val view: PdfPageView = PdfPageView(context).also { it.tapZones = tapZones }
+    val view: PdfPageView = PdfPageView(context).also { it.tapZones = tapZones; it.saving = saving }
 
     private var sessionId: String? = null
     private var openJob: Job? = null
@@ -160,7 +164,14 @@ class PdfReaderEngine(
 
     private fun apply(s: WebSettings) {
         view.applySettings(scroll = s.flow == "scrolled", rtl = s.swipeDirection == "rtl", animated = s.pageAnimation != "none")
+        view.setColors(PdfPageColors.matrix(s.theme, s.dim), PdfPageColors.surround(s.theme, s.dim))
     }
+
+    /** C-113: the activity stopped ([foreground] false) or started again: the view does no work in between. Main thread. */
+    fun setForeground(foreground: Boolean) = view.setForeground(foreground)
+
+    /** C-113: memory is short while in the background: keep only the visible page. Main thread. */
+    fun trimMemory() = view.trimMemory()
 
     /** A contents entry or a stored locator: a position goes exactly there, a range or a bare page to the page's top. */
     private fun goTo(target: String) {

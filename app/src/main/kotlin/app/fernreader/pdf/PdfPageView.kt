@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
@@ -61,6 +62,11 @@ import kotlin.math.min
  *
  * Taps: a tap on a page edge turns at once when tap zones are on (no double-tap wait: page turns stay instant); any other
  * tap waits for the double-tap timeout, so a double tap anywhere else zooms. Main thread only.
+ *
+ * Colours (C-118 (4), C-110, ADR 0002 part 3): the reading theme and Extra dim are one colour matrix on the paint the
+ * bitmaps are drawn with ([setColors]); a change redraws once and renders nothing. Background (C-113): [setForeground]
+ * false stops every render and animation until the return; [trimMemory] also lets go of all but the visible bitmaps and
+ * the engine's open pages.
  */
 class PdfPageView(context: Context) : View(context) {
     interface Listener {
@@ -75,6 +81,8 @@ class PdfPageView(context: Context) : View(context) {
     var listener: Listener? = null
     /** F-032 tap zones are on (the controller's setting): edge taps turn at once. */
     var tapZones: () -> Boolean = { false }
+    /** C-107 Battery Saver applies: only the next page is rendered ahead, not the previous one (ADR 0002 part 3). */
+    var saving: () -> Boolean = { false }
 
     private var doc: PdfDocument? = null
     private var sizes: List<PdfSize> = emptyList()
@@ -102,6 +110,11 @@ class PdfPageView(context: Context) : View(context) {
     private val pool = ArrayList<Bitmap>(POOL)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val paper = Paint().apply { color = Color.WHITE }
+    /** The theme's and dim's matrix (null: as is) and the colour around and between the pages. */
+    private var colorMatrix: FloatArray? = null
+    private var surround = Color.WHITE
+    /** C-113: the app is in the background: nothing renders or moves. */
+    private var paused = false
     private val dst = RectF()
 
     // ---- gesture state ----
@@ -190,6 +203,65 @@ class PdfPageView(context: Context) : View(context) {
         mode = m
         if (at != null) pendingPosition = at
         relayout()
+    }
+
+    /**
+     * The theme and Extra dim as a colour matrix ([app.fernreader.reader.display.PdfPageColors]; null: the page as is) and
+     * the colour around the pages. Changes only the paint: one redraw, no render.
+     */
+    fun setColors(matrix: FloatArray?, surround: Int) {
+        if (this.surround == surround && (matrix?.contentEquals(colorMatrix) ?: (colorMatrix == null))) return
+        colorMatrix = matrix?.copyOf()
+        this.surround = surround
+        val filter = matrix?.let { ColorMatrixColorFilter(it) }
+        paint.colorFilter = filter
+        paper.colorFilter = filter
+        invalidate()
+    }
+
+    /**
+     * C-113: in the background ([foreground] false) the view does no work: the running render is cancelled (the engine
+     * finishes the page it is on and goes idle), slides, zooms and flings end where they were going, and nothing new is
+     * scheduled. Back in the foreground the view is exactly where it was and renders what is missing (normally nothing).
+     */
+    fun setForeground(foreground: Boolean) {
+        if (paused == !foreground) return
+        paused = !foreground
+        if (paused) {
+            renderJob?.cancel(); renderJob = null
+            finishSlide()
+            zoomAnim?.end()
+            if (flinging) { scroller.abortAnimation(); flinging = false; settle() }
+        } else schedule()
+    }
+
+    /** True while in the background (tests). */
+    val isPaused: Boolean get() = paused
+    /** Page turns slide (tests: Battery Saver turns them off). */
+    val animatesTurns: Boolean get() = animated
+    /** The pages whose fitted bitmaps are kept (tests). */
+    val cachedPages: Set<Int> get() = cache.keys.toSet()
+
+    /**
+     * C-113 / ADR 0002: the system is short of memory while the app is in the background: only the visible pages' bitmaps
+     * stay, so the return shows the page at once; the neighbours and tiles go, and the engine closes its open pages.
+     */
+    fun trimMemory() {
+        val shown = visible().toSet()
+        val it = cache.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key in shown) continue
+            cacheBytes -= e.value.allocationByteCount
+            e.value.recycle()
+            it.remove()
+        }
+        for (t in tiles.values) t.bitmap.recycle()
+        tiles.clear()
+        for (b in pool) b.recycle()
+        pool.clear()
+        doc?.let { d -> scope.launch { runCatching { d.releasePages() } } }
+        if (!paused) { invalidate(); schedule() }
     }
 
     /** The position shown (null before the layout). */
@@ -309,12 +381,13 @@ class PdfPageView(context: Context) : View(context) {
     }
 
     private fun neighbours(shown: IntRange): List<Int> =
-        listOf(shown.first - 1, shown.last + 1).filter { it in 0 until (layout?.pageCount ?: 0) && it !in shown }
+        (if (saving()) listOf(shown.last + 1) else listOf(shown.first - 1, shown.last + 1))
+            .filter { it in 0 until (layout?.pageCount ?: 0) && it !in shown }
 
     private fun gestureActive() = dragging || scaling || flinging || zoomAnim != null || slideAnim != null && slideTo < 0
 
     private fun schedule() {
-        if (renderJob?.isActive == true) return
+        if (paused || renderJob?.isActive == true) return
         val d = doc ?: return
         val l = layout ?: return
         val req = nextWanted() ?: return
@@ -410,6 +483,7 @@ class PdfPageView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         draws++
+        canvas.drawColor(surround)
         val l = layout ?: return
         if (mode == PdfMode.PAGES) {
             if (slideDx != 0f || slideTo >= 0) {

@@ -158,8 +158,7 @@ fun PdfSurface(engine: app.fernreader.pdf.PdfReaderEngine, background: Color, fu
                         it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
-                update = { it.setBackgroundColor(background.toArgb()) },
+                modifier = Modifier.fillMaxSize(), // the view paints its own surround, themed and dimmed (C-118 (4))
             )
         }
     }
