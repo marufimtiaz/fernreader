@@ -1,6 +1,6 @@
 # Third-party licences
 
-All runtime dependencies (everything shipped in the APK) are permissively licensed (Apache-2.0 / MIT / public
+All runtime dependencies (everything shipped in the APK) are permissively licensed (Apache-2.0 / MIT / BSD / public
 domain) and free of proprietary components in the `fdroid` flavor (enforced by `:app:checkFdroidClean`). Test-only
 dependencies are not shipped; JUnit (EPL-1.0) is one of them. Versions are those in `gradle/libs.versions.toml`.
 
@@ -18,6 +18,7 @@ dependencies are not shipped; JUnit (EPL-1.0) is one of them. Versions are those
 | androidx.webkit:webkit | 1.15.0 | Apache-2.0 | app |
 | androidx.activity:activity-compose | 1.11.0 | Apache-2.0 | app |
 | org.jetbrains.compose.material:material-icons-core / material-icons-extended | 1.7.3 | Apache-2.0 | ui (icons, C-086; R8 strips the icons the app does not use) |
+| io.legere:pdfiumandroid (with pdfiumandroid-core, pdfiumandroid-api) | 2.0.3 | Apache-2.0; bundles PDFium (BSD-3-Clause), see "PDF engine" below | app (PDF support, C-118) |
 | junit:junit | 4.13.2 | EPL-1.0 | tests only (not shipped) |
 | androidx.test:runner, androidx.test.ext:junit, androidx.test.uiautomator:uiautomator | 1.7.0 / 1.3.0 / 2.3.0 | Apache-2.0 | instrumented tests |
 
@@ -41,9 +42,66 @@ audited 2026-11-01 on `m9b`) holds 164 modules. Besides the artifacts above (and
 | com.squareup.okio:okio (+ -jvm, via Coil) | Apache-2.0 |
 | org.jspecify:jspecify | Apache-2.0 |
 
+Added with PDF support (C-118, `v1.3-pdf1`; `fdroidReleaseRuntimeClasspath` checked 2026-11-28), through
+io.legere:pdfiumandroid 2.0.3:
+
+| Group / artifact | Licence |
+|---|---|
+| io.legere:pdfiumandroid, pdfiumandroid-core, pdfiumandroid-api | Apache-2.0 (bundles PDFium, BSD-3-Clause) |
+| com.google.guava:guava 33.6.0-android, failureaccess 1.0.3 (via pdfiumandroid-api; R8 removes most of it) | Apache-2.0 |
+| com.google.errorprone:error_prone_annotations 2.47.0, com.google.j2objc:j2objc-annotations 3.1 (annotations, via Guava) | Apache-2.0 |
+
 No proprietary Google artifact (Play services, Firebase, Play Core, billing) is in the `fdroid` flavor
 (`:app:checkFdroidClean`). Apache-2.0 is compatible with distributing the app under MIT; its NOTICE requirements are
 met by this list in About → licences.
+
+## PDF engine (C-118)
+
+PDF pages, text and metadata come from PDFium (https://pdfium.googlesource.com/pdfium), through the Android binding
+io.legere:pdfiumandroid 2.0.3 (https://github.com/johngray1965/pdfiumandroid), which ships PDFium as prebuilt native
+libraries (`libpdfium.so`, `libpdfiumandroid.so`) for arm64-v8a, armeabi-v7a and x86_64. The binding is Apache-2.0;
+PDFium is BSD-3-Clause, with third-party code under permissive licences. In the shipped `libpdfium.so` these are
+visible: FreeType (FreeType License, BSD-style), OpenJPEG (BSD-2-Clause), zlib (zlib licence), Abseil (Apache-2.0) and
+LLVM libc++ (Apache-2.0 with LLVM exception); PDFium builds also include libjpeg-turbo (IJG and BSD-3-Clause), Little
+CMS 2 (MIT) and AGG 2.3 (BSD-style). None is GPL or AGPL. The licence texts follow.
+
+### io.legere:pdfiumandroid (Apache-2.0)
+
+Original work Copyright 2015 Bekket McClane. Modified work Copyright 2016 Bartosz Schiller.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+### PDFium (BSD-3-Clause)
+
+Copyright 2014 The PDFium Authors
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials provided with the distribution.
+
+* Neither the name of Google Inc. nor the names of its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+PDFium's own LICENSE file also carries the Apache License 2.0, which covers parts of its code; its terms are those
+at http://www.apache.org/licenses/LICENSE-2.0 (the same licence as the binding above).
 
 ## npm devDependencies
 
