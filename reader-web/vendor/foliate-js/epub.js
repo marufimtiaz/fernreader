@@ -720,6 +720,7 @@ class Loader {
     #cache = new Map()
     #children = new Map()
     #refCount = new Map()
+    #hrefs = new Map() // blob URL -> href (C-120)
     eventTarget = new EventTarget()
     constructor({ loadText, loadBlob, resources }) {
         this.loadText = loadText
@@ -739,6 +740,7 @@ class Loader {
         const newType = await event.detail.type
         const url = URL.createObjectURL(new Blob([newData], { type: newType }))
         this.#cache.set(href, url)
+        this.#hrefs.set(url, href)
         this.#refCount.set(href, 1)
         if (parent) {
             const childList = this.#children.get(parent)
@@ -764,6 +766,7 @@ class Loader {
         if (count < 1) {
             //console.log(`unloading ${href}`)
             URL.revokeObjectURL(this.#cache.get(href))
+            this.#hrefs.delete(this.#cache.get(href))
             this.#cache.delete(href)
             this.#refCount.delete(href)
             // unref children
@@ -920,6 +923,9 @@ class Loader {
     }
     unloadItem(item) {
         this.unref(item?.href)
+    }
+    hrefOf(url) {
+        return this.#hrefs.get(url)
     }
     destroy() {
         for (const url of this.#cache.values()) URL.revokeObjectURL(url)
@@ -1094,6 +1100,10 @@ ${doc.querySelector('parsererror').innerText}`)
             const json = atob(txt.slice(magic.length))
             return JSON.parse(json)
         }
+    }
+    /** The resource a blob: URL in a loaded section stands for (its manifest href), if it is one of ours. */
+    hrefOf(url) {
+        return this.#loader?.hrefOf(url)
     }
     destroy() {
         this.#loader?.destroy()

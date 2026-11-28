@@ -16,6 +16,7 @@ import { dragFinishes, effectiveDir, followsFinger, reportSwipes, swipeToTurn } 
 import { externalHref, isNoteTarget, noteElement, noteLinkResolver, noteRef, sanitizeNote } from './links'
 import { FootnotePopup } from './footnote'
 import { visibleBookmarks } from './bookmarks'
+import { imagePath, pressedImage } from './images'
 import { readSelection, SelectionReporter } from './selection'
 import { AnnotationStore, annotationDraw, taggedDraw, type AnnotationChange, type AnnotationItem } from './annotations'
 import { applySettings as applyStyles, DEFAULT_SETTINGS, dimFactor, pagePaper, readerCss, THEMES, type WebSettings } from './styles'
@@ -333,6 +334,22 @@ export class Reader {
           const box = (c.doc.defaultView?.frameElement as HTMLElement | null)?.getBoundingClientRect()
           const r = a.getClientRects()[0] ?? a.getBoundingClientRect()
           return { x: (box?.left ?? 0) + r.left, y: (box?.top ?? 0) + r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio, vw: window.innerWidth, vh: window.innerHeight }
+        }
+        return null
+      },
+      /**
+       * C-120: host-viewport rectangle (CSS px, with dpr/vw/vh like linkRect) of the first element matching [selector] in
+       * the shown sections whose box is on screen, or null; a test taps it for real.
+       */
+      elementRect: (selector: string) => {
+        for (const c of this.view?.renderer?.getContents?.() ?? []) {
+          const box = (c.doc?.defaultView?.frameElement as HTMLElement | null)?.getBoundingClientRect()
+          for (const el of [...(c.doc?.querySelectorAll(selector) ?? [])] as Element[]) {
+            const r = el.getBoundingClientRect()
+            const x = (box?.left ?? 0) + r.left, y = (box?.top ?? 0) + r.top
+            if (r.width > 0 && x >= 0 && y >= 0 && x + r.width <= window.innerWidth + 1 && y + r.height <= window.innerHeight + 1)
+              return { x, y, w: r.width, h: r.height, dpr: window.devicePixelRatio, vw: window.innerWidth, vh: window.innerHeight }
+          }
         }
         return null
       },
@@ -1056,6 +1073,21 @@ export class Reader {
         x: ((box?.left ?? 0) + e.clientX) / window.innerWidth,
         y: ((box?.top ?? 0) + e.clientY) / window.innerHeight,
       })
+    })
+    // C-120: a long-press on a large picture (not on text, not in a link) opens it in the app's image viewer. The browser
+    // asks for its context menu before it starts a long-press selection; taking that request leaves nothing selected.
+    doc.addEventListener('contextmenu', (e: MouseEvent) => {
+      if (this.sessionId !== sessionId) return
+      const img = pressedImage(e.target as Element | null)
+      if (!img) return
+      const index = (this.view?.renderer?.getContents?.() ?? []).find((c: any) => c.doc === doc)?.index
+      const book = this.book
+      const path = typeof index === 'number' ? imagePath(img.src, book?.sections?.[index]?.id, u => book?.hrefOf?.(u)) : null
+      if (!path) return
+      e.preventDefault()
+      const sel = doc.getSelection?.()
+      if (sel && !sel.isCollapsed) sel.removeAllRanges()
+      this.bridge.send({ v: 1, type: 'imageLongPressed', sessionId, path, alt: img.alt, width: img.width, height: img.height })
     })
   }
 

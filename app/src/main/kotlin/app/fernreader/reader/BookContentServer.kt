@@ -47,6 +47,25 @@ class BookContentServer {
         return Served(200, "OK", MimeTypes.of(name)) { s.zip.openStream(e).asInputStream() }
     }
 
+    /**
+     * C-120: the bytes of entry [path] of session [sessionId], read the way the WebView gets it ([serve]); null when it
+     * cannot be served or is larger than [limit] bytes. Not on the main thread.
+     */
+    fun entryBytes(sessionId: String, path: String, limit: Int): ByteArray? {
+        val r = serve("$sessionId/$path")
+        if (r.status != 200) return null
+        r.body().use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) return out.toByteArray()
+                if (out.size() + n > limit) return null
+                out.write(buf, 0, n)
+            }
+        }
+    }
+
     /** The zip's files (a rewritten one once, with its new size), then the parts, which the zip does not have. */
     private fun entries(s: BookSession): List<EntryInfo> {
         val c = s.chunked

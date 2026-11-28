@@ -99,6 +99,8 @@ class MainActivity : ComponentActivity() {
     private var webViewTooOld by mutableStateOf(false)
     /** C-118: the open book is a PDF (its own surface); a StateFlow, so a page turn does not recompose the root. */
     private lateinit var pdfFlag: kotlinx.coroutines.flow.StateFlow<Boolean>
+    /** C-120: the picture the image viewer shows (null: closed). */
+    private lateinit var imageShown: kotlinx.coroutines.flow.StateFlow<app.fernreader.reader.ShownImage?>
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -235,6 +237,7 @@ class MainActivity : ComponentActivity() {
         // Only what the window depends on (a StateFlow drops equal values): a page turn (new location) neither recomposes
         // the root below nor touches the window (I2, P-026).
         pdfFlag = controller.state.map { it.pdf }.stateIn(lifecycleScope, SharingStarted.Eagerly, false)
+        imageShown = controller.state.map { it.image }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         val windowInputs = controller.state.map(ReaderWindowInputs::of)
             .stateIn(lifecycleScope, SharingStarted.Eagerly, ReaderWindowInputs.of(controller.state.value))
         controller.setSystemDark(resources.configuration.systemDark()) // C-105: before the first open, so no light flash
@@ -294,6 +297,9 @@ class MainActivity : ComponentActivity() {
                         app.fernreader.settings.BackupDialogs(b, onConfirm = backupState::confirm, onDismiss = backupState::dismiss, date = ::formatDate)
                     },
                 )
+                // C-120: the image viewer over everything while a picture is shown (Back goes through goBack).
+                val image by imageShown.collectAsState()
+                if (inReader) image?.let { app.fernreader.reader.image.ImageViewer(it, graph.server, onClose = controller::closeImage) }
                 if (Probe.enabled) BenchMarker.Draw()
             }
             }

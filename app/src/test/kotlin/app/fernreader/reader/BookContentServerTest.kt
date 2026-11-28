@@ -49,6 +49,13 @@ class BookContentServerTest {
         assertEquals(403, server.serve("s1/./mimetype").status)
     }
 
+    @Test fun c120_entry_bytes_reads_an_entry_whole_and_refuses_one_over_the_limit_or_missing() {
+        assertEquals("<html>été</html>", server.entryBytes("s1", "OEBPS/Text/Livres Été.xhtml", 1000)!!.decodeToString())
+        assertEquals(null, server.entryBytes("s1", "OEBPS/Text/Livres Été.xhtml", 5))
+        assertEquals(null, server.entryBytes("s1", "OEBPS/missing.jpg", 1000))
+        assertEquals(null, server.entryBytes("s1", "../mimetype", 1000))
+    }
+
     @Test fun closed_session_is_410() {
         server.unregister("s1")!!.close()
         assertEquals(410, server.serve("s1/OEBPS/content.opf").status)
