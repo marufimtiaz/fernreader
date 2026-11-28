@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { imagePath, MIN_IMAGE_PX, resolveEntry, tappedImage } from '../src/reader/images'
+import { imagePath, MIN_IMAGE_PX, resolveEntry, pressedImage } from '../src/reader/images'
 
 const SVG = 'http://www.w3.org/2000/svg'
 const XLINK = 'http://www.w3.org/1999/xlink'
@@ -11,24 +11,24 @@ function sized<T extends Element>(el: T, width: number, height: number): T {
 }
 const body = (html: string) => { document.body.innerHTML = html; return document.body }
 
-describe('C-120 tappedImage', () => {
+describe('C-120 pressedImage', () => {
   it('an img shown at least 80 px both ways is a picture to open, with its alt text and displayed size', () => {
     const img = sized(body('<p><img src="blob:x/1" alt=" A map "></p>').querySelector('img')!, 300.4, 80)
-    expect(tappedImage(img)).toMatchObject({ el: img, src: 'blob:x/1', alt: 'A map', width: 300, height: 80 })
+    expect(pressedImage(img)).toMatchObject({ el: img, src: 'blob:x/1', alt: 'A map', width: 300, height: 80 })
   })
   it.each([[79, 300], [300, 79.5], [20, 20]])('an img shown %s x %s px is inline: not opened', (w, h) => {
     const img = sized(body('<img src="blob:x/1">').querySelector('img')!, w, h)
-    expect(tappedImage(img)).toBeNull()
+    expect(pressedImage(img)).toBeNull()
   })
   it('the threshold is 80', () => expect(MIN_IMAGE_PX).toBe(80))
   it('an image inside a link stays a link', () => {
     const img = sized(body('<a href="c2.xhtml"><span><img src="blob:x/1"></span></a>').querySelector('img')!, 400, 400)
-    expect(tappedImage(img)).toBeNull()
+    expect(pressedImage(img)).toBeNull()
   })
   it('text, or an img without a source, is no picture', () => {
-    expect(tappedImage(body('<p>words</p>').querySelector('p'))).toBeNull()
-    expect(tappedImage(sized(body('<img>').querySelector('img')!, 400, 400))).toBeNull()
-    expect(tappedImage(null)).toBeNull()
+    expect(pressedImage(body('<p>words</p>').querySelector('p'))).toBeNull()
+    expect(pressedImage(sized(body('<img>').querySelector('img')!, 400, 400))).toBeNull()
+    expect(pressedImage(null)).toBeNull()
   })
   it('an SVG image (xlink:href or href) is a picture; its title is the alt text', () => {
     const b = body('')
@@ -36,20 +36,20 @@ describe('C-120 tappedImage', () => {
     const title = svg.appendChild(document.createElementNS(SVG, 'title')); title.textContent = 'Cover'
     const image = sized(svg.appendChild(document.createElementNS(SVG, 'image')), 600, 900)
     image.setAttributeNS(XLINK, 'xlink:href', 'blob:x/cover')
-    expect(tappedImage(image)).toMatchObject({ el: image, src: 'blob:x/cover', alt: 'Cover', width: 600, height: 900 })
+    expect(pressedImage(image)).toMatchObject({ el: image, src: 'blob:x/cover', alt: 'Cover', width: 600, height: 900 })
     image.removeAttributeNS(XLINK, 'href'); image.setAttribute('href', 'blob:x/c2')
-    expect(tappedImage(image)?.src).toBe('blob:x/c2')
+    expect(pressedImage(image)?.src).toBe('blob:x/c2')
   })
   it('a tap on an SVG wrapper outside its one image opens that image; a drawing of several parts does not', () => {
     const b = body('')
     const svg = sized(b.appendChild(document.createElementNS(SVG, 'svg')), 1000, 1000)
     const image = sized(svg.appendChild(document.createElementNS(SVG, 'image')), 600, 900)
     image.setAttributeNS(XLINK, 'xlink:href', 'blob:x/cover')
-    expect(tappedImage(svg)?.el).toBe(image)
+    expect(pressedImage(svg)?.el).toBe(image)
     svg.appendChild(document.createElementNS(SVG, 'image'))
-    expect(tappedImage(svg)).toBeNull()
+    expect(pressedImage(svg)).toBeNull()
     const drawing = sized(b.appendChild(document.createElementNS(SVG, 'svg')), 500, 500)
-    expect(tappedImage(drawing.appendChild(document.createElementNS(SVG, 'circle')))).toBeNull()
+    expect(pressedImage(drawing.appendChild(document.createElementNS(SVG, 'circle')))).toBeNull()
   })
 })
 

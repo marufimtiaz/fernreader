@@ -119,6 +119,8 @@ class ReaderEngine(private val context: Context, private val server: BookContent
                 Log.w("EPR", "bridge: dropped ${text.take(200)}"); Probe.ev("bridge_unknown", text.take(80)); return@addWebMessageListener
             }
             if (m is FromWeb.Ready) { _ready.value = true; Probe.ev("reader_ready") }
+            // C-120: the long-press that opens the image viewer buzzes like a long-press on text (the WebView's own) does.
+            if (m is FromWeb.ImageLongPressed) w.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             _events.emit(m)
         }
         Probe.ev("webview_created")

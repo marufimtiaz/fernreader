@@ -115,7 +115,7 @@ data class ReaderUiState(
     val source: SourceRef? = null,
     /** C-118: the open book is a PDF, shown by the PDF page view instead of the WebView. */
     val pdf: Boolean = false,
-    /** C-120: the picture shown in the full-screen image viewer over the page; Back, a tap or a flick down closes it. */
+    /** C-120: the picture shown in the full-screen image viewer over the page; Back, a tap or a flick down closes it; a long-press on the picture opens it. */
     val image: ShownImage? = null,
 )
 
@@ -1138,8 +1138,8 @@ class ReaderController(
     }
 
     /** F-061: a tap on a highlight on the page opens its sheet (another sheet open closes first, saving its note). */
-    /** A tap on the page at [x] (fraction of its width); on [image], a large picture (C-120). */
-    private fun onTap(s: Session, x: Double, image: ShownImage? = null) {
+    /** A tap on the page at [x] (fraction of its width). */
+    private fun onTap(s: Session, x: Double) {
         val set = _settings.value
         val action = tapAction(x, set.tapZones, effectiveRtl(set.swipeDirection, s.dir))
         // C-104: a tap while swiped-in bars show hides them, and that is all it does (no turn, no controls).
@@ -1150,13 +1150,24 @@ class ReaderController(
             _state.value.annotationSheet != null -> closeAnnotationSheet()
             _state.value.sheetVisible -> hideSheet() // a tap on the page closes the sheet
             barsWere -> Unit
-            image != null && !_state.value.chromeVisible -> { probe.ev("image_open", ""); _state.update { it.copy(image = image) } }
             action == TapAction.Controls -> toggleChrome()
             // F-032 tap zones; while the controls are shown an edge tap hides them instead of turning
             action == TapAction.Next || action == TapAction.Prev ->
                 if (_state.value.chromeVisible) toggleChrome() else turn(if (action == TapAction.Next) PageTurn.Next else PageTurn.Prev)
             else -> Unit
         }
+    }
+
+    /**
+     * C-120: a long-press on a large picture opens it in the image viewer, over the page and the controls (they hide). With a
+     * panel, sheet or dialog over the page, or text selected, nothing happens.
+     */
+    private fun openImage(s: Session, image: ShownImage) {
+        val st = _state.value
+        if (somethingOverThePage(st) || st.highlightPicker != null || s.selection != null) return
+        if (st.barsRevealed) hideRevealedBars()
+        probe.ev("image_open", "")
+        _state.update { it.copy(image = image, chromeVisible = false) }
     }
 
     /** C-120: the image viewer closed (Back, a tap, a flick down): the page under it is as it was. */
@@ -1394,8 +1405,7 @@ class ReaderController(
                 if (!s.painted) { s.painted = true; probe.ev("painted_first", ""); _state.update { it.copy(loading = false) }; loadStats(s); watchAnnotations(s) }
             }
             is FromWeb.Tap -> if (m.sessionId == s.id) onTap(s, m.x)
-            // C-120: while something is over the page, or the controls show, it is a tap like any other.
-            is FromWeb.ImageTapped -> if (m.sessionId == s.id) onTap(s, m.x, ShownImage(s.id, m.path, m.alt))
+            is FromWeb.ImageLongPressed -> if (m.sessionId == s.id) openImage(s, ShownImage(s.id, m.path, m.alt))
             is FromWeb.History -> if (m.sessionId == s.id) {
                 // The web side answers every `back` with one `history`; Backs not answered yet will still pop entries.
                 if (s.pendingBacks > 0) s.pendingBacks--

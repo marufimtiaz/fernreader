@@ -490,35 +490,35 @@ class ReaderControllerTest {
         assertTrue(c.state.value.chromeVisible)
     }
 
-    @Test fun c120_an_image_tap_opens_the_viewer_without_turning_and_back_closes_it_with_nothing_moved() = runTest(dispatcher) {
+    @Test fun c120_an_image_long_press_opens_the_viewer_without_turning_and_back_closes_it_with_nothing_moved() = runTest(dispatcher) {
         val c = openWith { it.copy(volumeKeys = VolumeKeys.ON) }
-        reader.events.emit(FromWeb.ImageTapped(sessionId = "s-1", path = "OEBPS/i/a.jpg", alt = "Map", width = 300, height = 200, x = 0.9, y = 0.5)); advanceUntilIdle()
+        reader.events.emit(FromWeb.ImageLongPressed(sessionId = "s-1", path = "OEBPS/i/a.jpg", alt = "Map", width = 300, height = 200)); advanceUntilIdle()
         assertEquals(ShownImage("s-1", "OEBPS/i/a.jpg", "Map"), c.state.value.image)
-        assertFalse(c.state.value.chromeVisible)
         assertEquals(emptyList(), reader.sent) // no turn, nothing sent to the page
         assertFalse(c.onVolumeKey(volumeDown = true, press = true)) // nothing turns the page under the viewer
         assertFalse(c.edgeSwipeAllowed())
         assertTrue(c.backInside())
         assertNull(c.state.value.image)
         assertEquals(emptyList(), reader.sent)
-        reader.events.emit(FromWeb.ImageTapped(sessionId = "other", path = "x.jpg", x = 0.5, y = 0.5)); advanceUntilIdle()
+        reader.events.emit(FromWeb.ImageLongPressed(sessionId = "other", path = "x.jpg")); advanceUntilIdle()
         assertNull(c.state.value.image)
-        reader.events.emit(FromWeb.ImageTapped(sessionId = "s-1", path = "x.jpg", x = 0.5, y = 0.5)); advanceUntilIdle()
+        reader.events.emit(FromWeb.ImageLongPressed(sessionId = "s-1", path = "x.jpg")); advanceUntilIdle()
         c.closeImage()
         assertNull(c.state.value.image)
     }
 
-    @Test fun c120_with_the_controls_or_the_sheet_shown_an_image_tap_is_a_plain_tap() = runTest(dispatcher) {
+    @Test fun c120_a_long_press_opens_over_the_controls_but_not_under_a_sheet() = runTest(dispatcher) {
         val c = controller()
         c.open(ref); advanceUntilIdle(); reader.events.emit(opened()); advanceUntilIdle()
         c.toggleChrome()
-        reader.events.emit(FromWeb.ImageTapped(sessionId = "s-1", path = "a.jpg", x = 0.5, y = 0.5)); advanceUntilIdle()
-        assertNull(c.state.value.image)
-        assertFalse(c.state.value.chromeVisible) // the tap hid the controls
+        reader.events.emit(FromWeb.ImageLongPressed(sessionId = "s-1", path = "a.jpg")); advanceUntilIdle()
+        assertEquals("a.jpg", c.state.value.image?.path)
+        assertFalse(c.state.value.chromeVisible)
+        c.closeImage()
         c.showSheet(app.fernreader.core.data.ReaderSheetTab.DISPLAY)
-        reader.events.emit(FromWeb.ImageTapped(sessionId = "s-1", path = "a.jpg", x = 0.5, y = 0.5)); advanceUntilIdle()
+        reader.events.emit(FromWeb.ImageLongPressed(sessionId = "s-1", path = "a.jpg")); advanceUntilIdle()
         assertNull(c.state.value.image)
-        assertFalse(c.state.value.sheetVisible)
+        assertTrue(c.state.value.sheetVisible)
     }
 
     // F-032: tap zones (outer 25 %) mirror like swipes; Kotlin decides from the tap's x.

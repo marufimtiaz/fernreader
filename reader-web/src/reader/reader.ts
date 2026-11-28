@@ -16,7 +16,7 @@ import { dragFinishes, effectiveDir, followsFinger, reportSwipes, swipeToTurn } 
 import { externalHref, isNoteTarget, noteElement, noteLinkResolver, noteRef, sanitizeNote } from './links'
 import { FootnotePopup } from './footnote'
 import { visibleBookmarks } from './bookmarks'
-import { imagePath, tappedImage } from './images'
+import { imagePath, pressedImage } from './images'
 import { readSelection, SelectionReporter } from './selection'
 import { AnnotationStore, annotationDraw, taggedDraw, type AnnotationChange, type AnnotationItem } from './annotations'
 import { applySettings as applyStyles, DEFAULT_SETTINGS, dimFactor, pagePaper, readerCss, THEMES, type WebSettings } from './styles'
@@ -1068,17 +1068,26 @@ export class Reader {
       if (hit) { this.bridge.send({ v: 1, type: 'annotationTapped', sessionId, id: hit.id }); return }
       const frame = doc.defaultView?.frameElement as HTMLElement | null
       const box = frame?.getBoundingClientRect()
-      const x = ((box?.left ?? 0) + e.clientX) / window.innerWidth
-      const y = ((box?.top ?? 0) + e.clientY) / window.innerHeight
-      // C-120: a tap on a large picture opens it in the app's viewer instead of turning the page.
-      const img = tappedImage(e.target as Element | null)
+      this.bridge.send({
+        v: 1, type: 'tap', sessionId,
+        x: ((box?.left ?? 0) + e.clientX) / window.innerWidth,
+        y: ((box?.top ?? 0) + e.clientY) / window.innerHeight,
+      })
+    })
+    // C-120: a long-press on a large picture (not on text, not in a link) opens it in the app's image viewer. The browser
+    // asks for its context menu before it starts a long-press selection; taking that request leaves nothing selected.
+    doc.addEventListener('contextmenu', (e: MouseEvent) => {
+      if (this.sessionId !== sessionId) return
+      const img = pressedImage(e.target as Element | null)
+      if (!img) return
+      const index = (this.view?.renderer?.getContents?.() ?? []).find((c: any) => c.doc === doc)?.index
       const book = this.book
-      const path = img && typeof index === 'number' ? imagePath(img.src, book?.sections?.[index]?.id, u => book?.hrefOf?.(u)) : null
-      if (img && path) {
-        this.bridge.send({ v: 1, type: 'imageTapped', sessionId, path, alt: img.alt, width: img.width, height: img.height, x, y })
-        return
-      }
-      this.bridge.send({ v: 1, type: 'tap', sessionId, x, y })
+      const path = typeof index === 'number' ? imagePath(img.src, book?.sections?.[index]?.id, u => book?.hrefOf?.(u)) : null
+      if (!path) return
+      e.preventDefault()
+      const sel = doc.getSelection?.()
+      if (sel && !sel.isCollapsed) sel.removeAllRanges()
+      this.bridge.send({ v: 1, type: 'imageLongPressed', sessionId, path, alt: img.alt, width: img.width, height: img.height })
     })
   }
 

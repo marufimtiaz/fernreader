@@ -1036,21 +1036,20 @@ describe('selection and annotations (F-060)', () => {
     expect(ofType('tap').length).toBe(2) // a removed one is plain page again
   })
 
-  it('C-120: a tap on a large picture is imageTapped with its entry, alt and size, not a tap; small or linked ones are not', async () => {
+  it('C-120: a long-press on a large picture is imageLongPressed (entry, alt, size) and takes the context menu; a tap on it stays a tap; small or linked ones are left alone', async () => {
     h.epubInit.mockImplementation(async () => ({ ...book(), sections: [{ id: 'a' }, { id: 'OEBPS/text/c1.xhtml' }], hrefOf: (u: string) => (u === 'blob:big' ? 'OEBPS/img/big.jpg' : undefined) }))
     const v = await opened()
-    const d = section(v, 1, '<p>Text <img id="small" src="blob:icon"> more</p><img id="big" src="blob:big" alt="Harbour"><a href="#x"><img id="linked" src="blob:big"></a>')
+    const d = section(v, 1, '<p id="words">Text <img id="small" src="blob:icon"> more</p><img id="big" src="blob:big" alt="Harbour"><a href="#x"><img id="linked" src="blob:big"></a>')
     const box = (id: string, w: number, h: number) => { d.getElementById(id)!.getBoundingClientRect = () => ({ width: w, height: h }) as DOMRect }
     box('small', 16, 16); box('big', 320, 200); box('linked', 320, 200)
-    const click = (id: string) => d.getElementById(id)!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 20 }))
-    click('big')
-    expect(ofType('imageTapped')).toEqual([expect.objectContaining({ sessionId: 's1', path: 'OEBPS/img/big.jpg', alt: 'Harbour', width: 320, height: 200 })])
-    expect(ofType('tap')).toEqual([])
-    click('small')
-    expect(ofType('tap').length).toBe(1) // an inline picture turns the page as text does
-    click('linked')
-    expect(ofType('imageTapped').length).toBe(1)
-    expect(ofType('tap').length).toBe(1) // the link wins (foliate follows it)
+    const press = (id: string) => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); d.getElementById(id)!.dispatchEvent(e); return e }
+    expect(press('big').defaultPrevented).toBe(true) // no selection, no menu
+    expect(ofType('imageLongPressed')).toEqual([{ v: 1, type: 'imageLongPressed', sessionId: 's1', path: 'OEBPS/img/big.jpg', alt: 'Harbour', width: 320, height: 200 }])
+    for (const id of ['small', 'linked', 'words']) expect(press(id).defaultPrevented).toBe(false) // text: the long-press selects as before
+    expect(ofType('imageLongPressed').length).toBe(1)
+    d.getElementById('big')!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 20 }))
+    expect(ofType('tap').length).toBe(1) // a tap on a picture turns the page or shows the controls
+    expect(ofType('imageLongPressed').length).toBe(1)
   })
 
   it('a new open starts with no annotations', async () => {

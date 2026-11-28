@@ -1,6 +1,6 @@
 /**
- * C-120: a tap on a large picture opens it in the app's image viewer. Which element a tap picked, whether it counts as
- * large, and which book entry it shows.
+ * C-120: a long-press on a large picture opens it in the app's image viewer (a tap never does). Which element a press
+ * picked, whether it counts as large, and which book entry it shows.
  */
 
 /** Shown at least this many CSS px (= dp in the reader's WebView) in both directions; smaller ones are inline or decorative. */
@@ -8,7 +8,7 @@ export const MIN_IMAGE_PX = 80
 
 const XLINK = 'http://www.w3.org/1999/xlink'
 
-export type TappedImage = { el: Element; src: string; alt: string; width: number; height: number }
+export type PressedImage = { el: Element; src: string; alt: string; width: number; height: number }
 
 /** The picture an element belongs to: an `<img>`, an SVG `<image>`, or the one `<image>` of an `<svg>` wrapper. */
 function pictureOf(target: Element): Element | null {
@@ -34,10 +34,10 @@ function altOf(el: Element): string {
 }
 
 /**
- * The picture a tap on [target] opens, or null: nothing pictured, a picture inside a link (the link is followed), or one
- * shown smaller than [MIN_IMAGE_PX] in either direction.
+ * The picture a long-press on [target] opens, or null: text or nothing pictured (a long-press selects text as before), a
+ * picture inside a link, or one shown smaller than [MIN_IMAGE_PX] in either direction.
  */
-export function tappedImage(target: Element | null): TappedImage | null {
+export function pressedImage(target: Element | null): PressedImage | null {
   if (!target || target.closest('a[href]')) return null
   const el = pictureOf(target)
   if (!el || el.closest('a[href]')) return null

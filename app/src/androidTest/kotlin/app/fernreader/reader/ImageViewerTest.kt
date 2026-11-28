@@ -143,6 +143,18 @@ class ImageViewerTest {
         ui.injectInputEvent(ev(MotionEvent.ACTION_UP, down + 40), true)
     }
 
+    /** ~0.75 s at one spot: a long-press (as SelectionMenuTest presses words). */
+    private fun ReaderHarness.longPress(p: Pair<Int, Int>) { drain(); assertTrue(dev.swipe(p.first, p.second, p.first, p.second, 150)) }
+
+    /** Nothing opens: no `imageLongPressed` for [ms] and no picture shown. */
+    private suspend fun ReaderHarness.noViewer(what: String, ms: Long = 1_500) {
+        assertNull("$what opened the viewer", withTimeoutOrNull(ms) { next { it as? FromWeb.ImageLongPressed } })
+        assertNull(a.controller.state.value.image)
+    }
+
+    /** Clears a selection a long-press may have made (as Back would). */
+    private fun ReaderHarness.clearSelection() = sc.onActivity { if (it.controller.state.value.image == null) it.controller.backInside() }
+
     private fun doubleTap(x: Int, y: Int) {
         val t = SystemClock.uptimeMillis()
         tapAt(x.toFloat(), y.toFloat(), t)
@@ -172,7 +184,7 @@ class ImageViewerTest {
     @Test fun a_large_picture_opens_zooms_sharp_and_back_returns_to_the_same_page() = run { h ->
         val before = h.at!!
         val p = checkNotNull(h.point("#big")) { "the picture is not on screen" }
-        dev.click(p.first, p.second)
+        h.longPress(p)
         h.imageOpened()
         assertEquals(ShownImage(before.sessionId, "OEBPS/images/harbour.jpg", ALT), h.a.controller.state.value.image)
         h.viewerShown()
@@ -218,12 +230,12 @@ class ImageViewerTest {
     @Test fun a_tap_on_the_fitted_picture_and_a_flick_down_close_it() = run { h ->
         val before = h.at!!
         var p = checkNotNull(h.point("#big"))
-        dev.click(p.first, p.second)
+        h.longPress(p)
         h.viewerShown(); h.zoomSettles { it == 1f }
         dev.click(dev.displayWidth / 2, dev.displayHeight / 2)
         h.viewerGone()
         p = checkNotNull(h.point("#big"))
-        dev.click(p.first, p.second)
+        h.longPress(p)
         h.viewerShown(); h.zoomSettles { it == 1f }
         dev.swipe(dev.displayWidth / 2, dev.displayHeight / 3, dev.displayWidth / 2, dev.displayHeight * 5 / 6, 12)
         h.viewerGone()
@@ -231,32 +243,58 @@ class ImageViewerTest {
         assertEquals(before.cfi, h.at!!.cfi)
     }
 
-    @Test fun small_inline_and_linked_pictures_keep_the_normal_tap_and_an_svg_wrapped_picture_opens() = run { h ->
-        // a small inline picture: a plain tap (here in the middle band: the controls), never the viewer
-        h.goTo(1)
-        val dot = checkNotNull(h.point("#dot")) { "the inline picture is not on screen" }
-        dev.click(dot.first, dot.second)
-        val tap = step("tap on the inline picture") { h.next(5_000) { it as? FromWeb.Tap ?: (it as? FromWeb.ImageTapped)?.let { e -> error("inline picture opened: $e") } } }
-        assertNotNull(tap)
-        delay(300)
+    @Test fun a_tap_on_a_picture_stays_a_tap_small_and_linked_ones_never_open_and_an_svg_wrapped_picture_opens() = run { h ->
+        // a tap on the large picture: a plain tap (the middle band: the controls), never the viewer
+        val big = checkNotNull(h.point("#big")) { "the picture is not on screen" }
+        h.drain()
+        dev.click(big.first, big.second)
+        step("tap on the large picture") { h.next(5_000) { it as? FromWeb.Tap ?: (it as? FromWeb.ImageLongPressed)?.let { e -> error("a tap opened: $e") } } }
+        withTimeout(3_000) { h.a.controller.state.first { it.chromeVisible } }
         assertNull(h.a.controller.state.value.image)
-        if (h.a.controller.state.value.chromeVisible) { h.a.runOnUiThread { h.a.controller.toggleChrome() }; delay(300) }
-        // a linked picture follows its link
+        h.sc.onActivity { it.controller.toggleChrome() }; delay(300)
+        // a long-press on a small inline picture: not the viewer
+        h.goTo(1)
+        h.longPress(checkNotNull(h.point("#dot")) { "the inline picture is not on screen" })
+        h.noViewer("a small picture")
+        h.clearSelection(); delay(300)
+        // a linked picture: a long-press doesn't open it; a tap follows the link
         h.goTo(2)
         val linked = checkNotNull(h.point("#linked"))
+        h.longPress(linked)
+        h.noViewer("a linked picture")
+        h.clearSelection(); delay(300)
+        h.still(); h.drain()
         dev.click(linked.first, linked.second)
         step("linked picture followed") { h.relocate(10_000) { it.sectionIndex == 4 } }
         assertNull(h.a.controller.state.value.image)
-        // a raster picture in an SVG wrapper (a cover page)
+        // a raster picture in an SVG wrapper (a cover page): a tap shows the controls, a long-press opens it
         h.goTo(3)
         val cover = checkNotNull(h.point("image")) { "the SVG image is not on screen" }
         dev.click(cover.first, cover.second)
+        withTimeout(3_000) { h.a.controller.state.first { it.chromeVisible } }
+        h.sc.onActivity { it.controller.toggleChrome() }; delay(300)
+        h.longPress(cover)
         h.imageOpened()
         assertEquals("OEBPS/images/cover.jpg", h.a.controller.state.value.image?.path)
+        assertNull("the long-press selected text", withTimeoutOrNull(800) { h.next { (it as? FromWeb.Selection)?.takeIf { e -> e.cfi != null } } })
         h.viewerShown()
         dev.pressBack()
         h.viewerGone()
         assertEquals(3, h.at!!.sectionIndex)
+    }
+
+    @Test fun a_long_press_on_text_still_selects_it() = run { h ->
+        h.goTo(4)
+        val p0 = JSONTokener(JSONTokener(h.sc.js("JSON.stringify(window.__readerTest.wordRect('quick'))")).nextValue() as String).nextValue() as JSONObject
+        val loc = IntArray(2)
+        h.sc.onActivity { it.reader.webView.getLocationOnScreen(loc) }
+        val dpr = p0.getDouble("dpr")
+        val at = loc[0] + ((p0.getDouble("x") + p0.getDouble("w") / 2) * dpr).toInt() to loc[1] + ((p0.getDouble("y") + p0.getDouble("h") / 2) * dpr).toInt()
+        h.longPress(at)
+        val sel = step("text selected") { h.next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } ?: (e as? FromWeb.ImageLongPressed)?.let { error("text opened the viewer") } } }
+        assertEquals("quick", sel.text.trim())
+        assertNull(h.a.controller.state.value.image)
+        h.clearSelection()
     }
 
     @Test fun tap_zones_still_turn_pages_on_text() = run { h ->

@@ -148,13 +148,12 @@ import kotlinx.serialization.json.Json
     @Serializable @SerialName("countReady") data class CountReady(val v: Int = 1, val sessionId: String, val gen: Int, val key: String) : FromWeb
     @Serializable @SerialName("tap") data class Tap(val v: Int = 1, val sessionId: String, val x: Double, val y: Double) : FromWeb
     /**
-     * C-120: a tap on a picture shown at least 80 dp both ways, not inside a link: [path] its (raster) entry in the book,
-     * [alt] its text alternative ("" when none), [width]/[height] its displayed size in CSS px, [x]/[y] the tap as in
-     * [Tap] (taken as one while something is over the page). It is not a [Tap].
+     * C-120: a long-press on a picture shown at least 80 dp both ways, not inside a link: [path] its (raster) entry in the
+     * book, [alt] its text alternative ("" when none), [width]/[height] its displayed size in CSS px. Nothing was selected
+     * for it. A tap on a picture is a plain [Tap].
      */
-    @Serializable @SerialName("imageTapped") data class ImageTapped(
+    @Serializable @SerialName("imageLongPressed") data class ImageLongPressed(
         val v: Int = 1, val sessionId: String, val path: String, val alt: String = "", val width: Int = 0, val height: Int = 0,
-        val x: Double, val y: Double,
     ) : FromWeb
     /** F-042: entries in the followed-links history after each push or pop; Back pops one while it is > 0. */
     @Serializable @SerialName("history") data class History(val v: Int = 1, val sessionId: String, val depth: Int) : FromWeb
