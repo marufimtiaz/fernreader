@@ -22,6 +22,9 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import app.fernreader.core.pdf.PdfDocument
 import app.fernreader.core.pdf.PdfLayout
+import app.fernreader.core.pdf.PdfLink
+import app.fernreader.core.pdf.PdfRect
+import app.fernreader.core.pdf.PdfHitView
 import app.fernreader.core.pdf.PdfLocator
 import app.fernreader.core.pdf.PdfMode
 import app.fernreader.core.pdf.PdfPositions
@@ -76,6 +79,8 @@ class PdfPageView(context: Context) : View(context) {
         fun onSettled()
         /** The first frame with the open page drawn. */
         fun onPainted()
+        /** C-118: a tap on a link of the page (instead of [onTap]): to a page of the document or an external URI. */
+        fun onLink(link: PdfLink) {}
     }
 
     var listener: Listener? = null
@@ -116,6 +121,19 @@ class PdfPageView(context: Context) : View(context) {
     /** C-113: the app is in the background: nothing renders or moves. */
     private var paused = false
     private val dst = RectF()
+
+    // ---- search hit and links (C-118 part 4) ----
+    /** The search hit shown: its page and rects (PDF points), drawn as an outline until the next jump or a clear. */
+    private var hitPage = -1
+    private var hitRects: List<PdfRect> = emptyList()
+    /** As the EPUB reader's hit: an orange outline, 2 dp wide with rounded corners, never coloured by the theme. */
+    private val hitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = HIT_COLOR; strokeWidth = 2f * resources.displayMetrics.density }
+    private val hitRadius = 3f * resources.displayMetrics.density
+    /** Each shown page's links, read once when it first comes to rest on screen. */
+    private val links = HashMap<Int, List<PdfLink>>()
+    private var linkJob: Job? = null
+    /** The down time of a tap that followed a link: its double tap must not zoom. */
+    private var linkTapDown = -1L
 
     // ---- gesture state ----
     private val density = resources.displayMetrics.density
@@ -188,6 +206,8 @@ class PdfPageView(context: Context) : View(context) {
         pool.clear()
         page = 0; vp = Viewport(); pendingPosition = null
         renders = 0; tileRenders = 0; renderedPages.clear()
+        hitPage = -1; hitRects = emptyList()
+        linkJob?.cancel(); linkJob = null; links.clear()
         invalidate()
     }
 
@@ -320,6 +340,91 @@ class PdfPageView(context: Context) : View(context) {
         dropTiles()
         invalidate(); schedule(); settle()
     }
+
+    /**
+     * C-118 (5): shows the search hit [rects] (PDF points) on [p]: Pages mode turns to the page (fitted, or at the zoom
+     * the reader is at), Scroll mode keeps the zoom; when the hit is not fully on screen there, the view moves so that it
+     * is centred (clamped to the content). The outline stays until the next hit or [clearHit].
+     */
+    fun showHit(p: Int, rects: List<PdfRect>) {
+        hitPage = p; hitRects = rects
+        val l = layout ?: run { pendingPosition = PdfLocator.Position(p); invalidate(); return }
+        finishSlide()
+        scroller.forceFinished(true); flinging = false
+        val target = p.coerceIn(0, max(0, l.pageCount - 1))
+        val zoom = vp.zoom
+        val (v, onPage) = PdfHitView.viewport(l, vp, page, target, rects)
+        if (mode == PdfMode.PAGES) page = onPage
+        vp = v
+        if (vp.zoom != zoom || PdfZoom.isZoomed(vp)) dropTiles()
+        invalidate(); schedule(); settle()
+    }
+
+    /** Removes the search hit's outline. */
+    fun clearHit() {
+        if (hitPage < 0) return
+        hitPage = -1; hitRects = emptyList()
+        invalidate()
+    }
+
+    /** The search hit shown (tests): its page, or -1. */
+    val shownHitPage: Int get() = hitPage
+    /** The search hit's rects on screen, in view px (tests: it is visible). */
+    fun hitOnScreen(): List<RectF> {
+        val l = layout ?: return emptyList()
+        if (hitPage !in visible()) return emptyList()
+        return hitRects.map { r -> RectF().also { toView(l, hitPage, r, vp, 0f, it) } }
+    }
+
+    /** Page [p]'s point ([x], [y]) (PDF points, origin top-left) in view px, as drawn now (tests: where to tap). */
+    fun pointOnView(p: Int, x: Float, y: Float): android.graphics.PointF? {
+        val l = layout ?: return null
+        val r = RectF().also { toView(l, p, PdfRect(x, y, x, y), vp, 0f, it) }
+        return android.graphics.PointF(r.left, r.top)
+    }
+
+    /** [r] (PDF points of page [p]) in view px under viewport [v], shifted by [dx]. */
+    private fun toView(l: PdfLayout, p: Int, r: PdfRect, v: Viewport, dx: Float, out: RectF) {
+        val box = l.pageRect(p)
+        val s = sizes.getOrNull(p) ?: return
+        val kx = if (s.width > 0f) box.width / s.width else 0f
+        val ky = if (s.height > 0f) box.height / s.height else 0f
+        val z = v.zoom
+        out.set((box.left + r.left * kx) * z - v.x + dx, (box.top + r.top * ky) * z - v.y, (box.left + r.right * kx) * z - v.x + dx, (box.top + r.bottom * ky) * z - v.y)
+    }
+
+    /** The link under view point ([x], [y]) on a page at rest (none while a page slides), or null. */
+    fun linkAt(x: Float, y: Float): PdfLink? {
+        val l = layout ?: return null
+        if (slideDx != 0f || slideTo >= 0) return null
+        val slop = LINK_SLOP_DP * density
+        val r = RectF()
+        for (p in visible()) {
+            for (link in links[p].orEmpty()) {
+                if (link.page == null && link.uri.isNullOrBlank()) continue
+                toView(l, p, link.bounds, vp, 0f, r)
+                if (x >= r.left - slop && x <= r.right + slop && y >= r.top - slop && y <= r.bottom + slop) return link
+            }
+        }
+        return null
+    }
+
+    /** Reads the links of the pages on screen that have not been read yet (one engine call per page, once). */
+    private fun loadLinks() {
+        if (paused || linkJob?.isActive == true) return
+        val d = doc ?: return
+        val want = visible().firstOrNull { it !in links } ?: return
+        linkJob = scope.launch {
+            val got = try { d.links(want) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            if (doc !== d) return@launch
+            links[want] = got.filter { it.page != null && it.page in 0 until pageCount || !it.uri.isNullOrBlank() }
+            linkJob = null
+            loadLinks()
+        }
+    }
+
+    /** The pages whose links have been read (tests). */
+    val linkPages: Set<Int> get() = links.keys.toSet()
 
     // ---- layout ----
 
@@ -492,6 +597,7 @@ class PdfPageView(context: Context) : View(context) {
                 else neighbourFor(slideDx)?.let { drawPage(canvas, l, it, FIT, slideDx + slideSide(it - page) * width) }
             } else drawPage(canvas, l, page, vp, 0f)
         } else for (p in visible()) drawPage(canvas, l, p, vp, 0f)
+        drawHit(canvas, l)
         val shownPage = if (mode == PdfMode.PAGES) page else currentPage()
         if (!painted && shownPage in cache) { painted = true; post { listener?.onPainted() } }
         if (turnStartedAt != 0L) {
@@ -504,6 +610,24 @@ class PdfPageView(context: Context) : View(context) {
                 if (!turnAnswered) lastTurnMs = now - t
                 lastTurnDoneMs = now - t
             }
+        }
+    }
+
+    private fun drawHit(c: Canvas, l: PdfLayout) {
+        if (hitPage < 0 || hitRects.isEmpty()) return
+        val sliding = mode == PdfMode.PAGES && (slideDx != 0f || slideTo >= 0)
+        val (v, dx) = when {
+            mode == PdfMode.SCROLL -> vp to 0f
+            hitPage == page -> (if (sliding) FIT else vp) to slideDx
+            sliding && hitPage == (if (slideTo >= 0) slideTo else neighbourFor(slideDx)) -> FIT to slideDx + slideSide(hitPage - page) * width
+            else -> return
+        }
+        if (mode == PdfMode.SCROLL && hitPage !in visible()) return
+        val pad = hitPaint.strokeWidth
+        for (r in hitRects) {
+            toView(l, hitPage, r, v, dx, dst)
+            dst.inset(-pad, -pad)
+            c.drawRoundRect(dst, hitRadius, hitRadius, hitPaint)
         }
     }
 
@@ -595,6 +719,7 @@ class PdfPageView(context: Context) : View(context) {
         if (gestureActive()) return
         if (!PdfZoom.isZoomed(vp)) dropTiles() else trimTiles()
         schedule()
+        loadLinks()
         listener?.onSettled()
     }
 
@@ -604,6 +729,8 @@ class PdfPageView(context: Context) : View(context) {
         override fun onDown(e: MotionEvent) = true
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            // C-118: a link follows at once (as an EPUB link does); a tap anywhere else is a tap, links never widen.
+            linkAt(e.x, e.y)?.let { link -> linkTapDown = e.downTime; listener?.onLink(link); return true }
             val x = e.x / max(1, width)
             if (tapZones() && !PdfZoom.isZoomed(vp) && (x < TAP_EDGE || x > 1 - TAP_EDGE)) {
                 edgeTapDown = e.downTime
@@ -613,12 +740,12 @@ class PdfPageView(context: Context) : View(context) {
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (e.downTime != edgeTapDown) tap(e)
+            if (e.downTime != edgeTapDown && e.downTime != linkTapDown) tap(e)
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (e.downTime == edgeTapDown) return true // its first tap turned the page (e: the first tap's down)
+            if (e.downTime == edgeTapDown || e.downTime == linkTapDown) return true // its first tap turned the page or followed a link (e: the first tap's down)
             doubleTap(e.x, e.y)
             return true
         }
@@ -824,6 +951,10 @@ class PdfPageView(context: Context) : View(context) {
         const val DOMINANCE = 1.5f
         const val EDGE_RESISTANCE = 0.25f
         const val MIN_FLING = 400f
+        /** The search hit's outline colour: the EPUB reader's (reader.ts SEARCH_COLOR). */
+        const val HIT_COLOR = 0xFFFF9800.toInt()
+        /** A link takes taps this close to its box, no further (page-turn taps beside it stay taps). */
+        const val LINK_SLOP_DP = 2f
         /** A sliding page is drawn fitted (a turn resets the zoom); never the view's own [vp] object. */
         private val FIT = Viewport()
     }

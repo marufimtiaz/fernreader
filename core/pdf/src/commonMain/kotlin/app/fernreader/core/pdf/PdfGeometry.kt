@@ -199,6 +199,46 @@ object PdfPositions {
     private fun round(d: Double, k: Double) = kotlin.math.round(d * k) / k
 }
 
+/** C-118 (5): where the view goes to show a search hit. */
+object PdfHitView {
+    /** [rects] (PDF points of [page]) as one box in content px at zoom 1; null when there are none. */
+    fun box(layout: PdfLayout, page: Int, rects: List<PdfRect>): PdfBox? {
+        if (rects.isEmpty() || page !in 0 until layout.pageCount) return null
+        val r = layout.pageRect(page)
+        val s = layout.sizes[page]
+        val kx = if (s.width > 0f) r.width / s.width else 0f
+        val ky = if (s.height > 0f) r.height / s.height else 0f
+        return PdfBox(
+            r.left + rects.minOf { it.left } * kx, r.top + rects.minOf { it.top } * ky,
+            r.left + rects.maxOf { it.right } * kx, r.top + rects.maxOf { it.bottom } * ky,
+        )
+    }
+
+    /**
+     * The viewport (and the page, for Pages mode) that shows the hit on [target]. Pages mode: the target page, fitted
+     * unless the reader is zoomed (then at the same zoom, where it was on the same page or at the new page's top); Scroll
+     * mode: where the view is, at its zoom. Then, when the hit is not wholly inside that view, the view is centred on it
+     * (clamped to the content), so a hit is never off screen after the jump.
+     */
+    fun viewport(layout: PdfLayout, current: Viewport, currentPage: Int, target: Int, rects: List<PdfRect>): Pair<Viewport, Int> {
+        if (layout.pageCount == 0) return current to 0
+        val p = target.coerceIn(0, layout.pageCount - 1)
+        val z = current.zoom
+        val base = when {
+            layout.mode == PdfMode.SCROLL -> current
+            !PdfZoom.isZoomed(current) -> PdfPositions.pageTop(layout, p)
+            p == currentPage -> current
+            else -> PdfPositions.pageTop(layout, p, z)
+        }
+        val b = box(layout, p, rects)?.scaled(base.zoom) ?: return (if (layout.mode == PdfMode.SCROLL) PdfPositions.pageTop(layout, p, z) else base) to p
+        val w = layout.viewWidth; val h = layout.viewHeight
+        val inside = b.left >= base.x && b.right <= base.x + w && b.top >= base.y && b.bottom <= base.y + h
+        if (inside) return base to p
+        val cx = (b.left + b.right) / 2f; val cy = (b.top + b.bottom) / 2f
+        return PdfZoom.clamp(Viewport(base.zoom, cx - w / 2f, cy - h / 2f), layout.content(p), w, h) to p
+    }
+}
+
 /**
  * C-118 (2): the slider and progress of a PDF. Page n (0-based) of N is at fraction n / (N - 1), so the last page reads
  * 100 %. [sectionSizes] are the section weights `opened` reports, chosen so that the controller's fraction-to-section

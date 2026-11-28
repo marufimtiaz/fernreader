@@ -41,7 +41,12 @@ import kotlinx.coroutines.launch
  *   paint's colour matrix (C-118 (4), [PdfPageColors]: no render). Text-only settings (font, size, spacing, margins,
  *   alignment) do not apply to a PDF and are ignored; the settings sheet hides them.
  * - `setBookmarks`/`textOffsets` answer from the `pdf:` locators (page = section, offset 0).
- * - Selection, annotations and search highlights are parts 4 and 5: ignored.
+ * - `goToText` (C-118 (5), a search hit: page = section, offset and length = PDFium char indices) goes to the page and
+ *   outlines the hit ([PdfPageView.showHit]); the outline stays until the next hit, `clearSearchHighlight` or the book
+ *   closes, as the EPUB reader's does. A hit whose chars have no rects is `hit_not_found`, as for EPUB.
+ * - Links (F-042/F-044): a tap on an internal link puts the position on the followed-links history (`history`) and
+ *   goes to its page; `back` returns there. An external link goes to the app as `externalLink` (it confirms and opens).
+ * - Selection and annotations are part 5: ignored.
  *
  * Every `relocate` carries the position (`pdf:p=..;z=..;x=..;y=..`, [PdfPositions]) as its CFI and the page as its
  * section, so the controller stores it like an EPUB position (C-108 (e): the writer stores at most every 5 s and on
@@ -75,11 +80,15 @@ class PdfReaderEngine(
     private var seekId: Int? = null
     /** The open's time, for the bench (open to first page drawn). */
     private var openAt = 0L
+    /** F-042: where each followed link was tapped (the `pdf:` position), newest last. Only links push. */
+    private val linkHistory = ArrayList<String>()
+    private var hitJob: Job? = null
 
     init {
         view.listener = object : PdfPageView.Listener {
             override fun onTap(x: Double, y: Double) { sessionId?.let { _events.emit(FromWeb.Tap(sessionId = it, x = x, y = y)) } }
             override fun onSettled() = relocate()
+            override fun onLink(link: app.fernreader.core.pdf.PdfLink) = followLink(link)
             override fun onPainted() {
                 val sid = sessionId ?: return
                 Probe.ev("pdf_painted", "ms=${android.os.SystemClock.uptimeMillis() - openAt}")
@@ -100,7 +109,9 @@ class PdfReaderEngine(
                 is ToWeb.GoTo -> { goTo(m.target); seek(m.id) }
                 is ToWeb.GoToFraction -> { view.goToPage(PdfProgress.pageAt(m.fraction, view.pageCount)); seek(m.id) }
                 is ToWeb.GoToOffset -> view.goToPage(m.sectionIndex)
-                is ToWeb.GoToText -> view.goToPage(m.sectionIndex)
+                is ToWeb.GoToText -> goToText(m)
+                is ToWeb.ClearSearchHighlight -> { hitJob?.cancel(); view.clearHit() }
+                is ToWeb.Back -> back()
                 is ToWeb.SetSettings -> apply(m.settings)
                 is ToWeb.SetBookmarks -> if (m.sessionId == sessionId) {
                     bookmarks = m.cfis
@@ -110,7 +121,7 @@ class PdfReaderEngine(
                     _events.emit(FromWeb.TextOffsets(sessionId = m.sessionId, id = m.id, offsets = m.cfis.map { c -> PdfLocator.parse(c)?.let { listOf(it.page, 0) } ?: listOf(-1, -1) }))
                 }
                 is ToWeb.Ping -> _events.emit(FromWeb.Pong(id = m.id))
-                // C-118 parts 4 and 5 (selection, highlights, search highlight) and EPUB-only messages: nothing to do.
+                // C-118 part 5 (selection, highlights) and EPUB-only messages: nothing to do.
                 else -> Unit
             }
         } catch (e: Exception) { // never let a message crash the app (R-002)
@@ -157,6 +168,8 @@ class PdfReaderEngine(
         sessionId = null
         toc = emptyList(); outline = emptyList(); bookmarks = emptyList()
         lastCfi = null; lastPage = -1; seekId = null
+        linkHistory.clear()
+        hitJob?.cancel(); hitJob = null
         view.close()
     }
 
@@ -181,6 +194,50 @@ class PdfReaderEngine(
             null -> Log.w("EPR", "pdf: not a pdf locator: ${target.take(80)}")
         }
     }
+
+    /** C-118 (5): a search hit: its rects, then the page with the hit outlined (or the page and `hit_not_found`). */
+    private fun goToText(m: ToWeb.GoToText) {
+        val sid = sessionId ?: return
+        val doc = books.pdfBook(sid)?.document ?: return
+        val page = m.sectionIndex
+        hitJob?.cancel()
+        view.clearHit()
+        if (page !in 0 until view.pageCount) { notFound(sid); return }
+        hitJob = scope.launch {
+            val rects = try {
+                if (m.length > 0 && m.offset >= 0) doc.rects(page, m.offset, m.offset + m.length) else emptyList()
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("EPR", "pdf: hit rects failed: $e"); emptyList() }
+            if (sessionId != sid) return@launch
+            if (rects.isEmpty()) { view.goToPage(page); notFound(sid) } else view.showHit(page, rects)
+        }
+    }
+
+    private fun notFound(sid: String) =
+        _events.emit(FromWeb.Error(sessionId = sid, kind = "hit_not_found", message = "The search result was not found on the page."))
+
+    /** F-042/F-044: an internal link goes to its page with a history entry; an external one goes to the app. */
+    private fun followLink(link: app.fernreader.core.pdf.PdfLink) {
+        val sid = sessionId ?: return
+        val target = link.page
+        if (target != null && target in 0 until view.pageCount) {
+            view.position()?.let { linkHistory += it.toString() }
+            sendHistory(sid)
+            view.goToPage(target)
+            return
+        }
+        val uri = link.uri?.trim().orEmpty()
+        if (uri.isNotEmpty()) _events.emit(FromWeb.ExternalLink(sessionId = sid, href = uri))
+    }
+
+    /** F-042 Back: to where the last followed link was tapped; with nothing to go back to, only the depth is confirmed. */
+    private fun back() {
+        val sid = sessionId ?: return
+        val at = linkHistory.removeLastOrNull()
+        sendHistory(sid)
+        if (at != null) goTo(at)
+    }
+
+    private fun sendHistory(sid: String) = _events.emit(FromWeb.History(sessionId = sid, depth = linkHistory.size))
 
     private fun seek(id: Int?) { if (id != null) seekId = id; relocate(force = true) }
 

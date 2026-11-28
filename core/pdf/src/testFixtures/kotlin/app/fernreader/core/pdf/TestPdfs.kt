@@ -8,10 +8,19 @@ package app.fernreader.core.pdf
  */
 object TestPdfs {
     /**
+     * A link annotation on page [page] (0-based) over [rect] (PDF points, origin bottom-left: x0, y0, x1, y1): to page
+     * [toPage] (a /Dest) or to [uri] (a URI action).
+     */
+    data class Link(val page: Int, val rect: List<Int>, val toPage: Int? = null, val uri: String? = null)
+
+    /**
      * [title]/[author]: the Info dictionary entries (none when null). [id]: the first `/ID` element as hex (no `/ID`
      * when null). [encrypted]: a Standard security handler whose user password is not empty, so opening needs one.
      * [outline]: the bookmarks tree (each item's page is 0-based). [annotation]: every page carries a Square annotation
      * (made "in another app") with its own appearance: a red box at x 200..280, y 20..80 pt from the bottom.
+     * [text]: more lines of 10 pt Helvetica on page n, from (20, 100) down, 12 pt apart (C-118 (5) search tests).
+     * [scanned]: no text at all, the page is a picture (an image XObject over the square), as a scan without OCR.
+     * [links]: link annotations ([Link]).
      */
     fun bytes(
         pages: Int = 1,
@@ -21,25 +30,44 @@ object TestPdfs {
         encrypted: Boolean = false,
         outline: List<PdfOutlineItem> = emptyList(),
         annotation: Boolean = false,
+        text: (Int) -> List<String> = { emptyList() },
+        scanned: Boolean = false,
+        links: List<Link> = emptyList(),
     ): ByteArray {
         require(pages >= 1)
         val objs = ArrayList<String>() // object n is objs[n - 1]
         val pageIds = (0 until pages).map { 4 + it * 2 }
         val annotBase = 4 + pages * 2 // annotation of page p: annotBase + 2p, its appearance stream: annotBase + 2p + 1
-        val outlineRoot = annotBase + (if (annotation) pages * 2 else 0)
+        val imageRef = annotBase + (if (annotation) pages * 2 else 0) // the scan picture, when [scanned]
+        val linkBase = imageRef + (if (scanned) 1 else 0)
+        val outlineRoot = linkBase + links.size
         objs += "<< /Type /Catalog /Pages 2 0 R" + (if (outline.isNotEmpty()) " /Outlines $outlineRoot 0 R" else "") + " >>"
         objs += "<< /Type /Pages /Kids [${pageIds.joinToString(" ") { "$it 0 R" }}] /Count $pages >>"
         objs += "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
         for (p in 0 until pages) {
-            val content = "0.1 0.3 0.2 rg 50 220 200 150 re f BT /F1 36 Tf 0 0 0 rg 80 120 Td (Page ${p + 1}) Tj ET"
-            val annots = if (annotation) " /Annots [${annotBase + 2 * p} 0 R]" else ""
-            objs += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageIds[p] + 1} 0 R$annots >>"
+            val lines = text(p)
+            val content = if (scanned) "0.1 0.3 0.2 rg 50 220 200 150 re f q 200 0 0 150 50 220 cm /Im1 Do Q"
+                else "0.1 0.3 0.2 rg 50 220 200 150 re f BT /F1 36 Tf 0 0 0 rg 80 120 Td (Page ${p + 1}) Tj ET" +
+                    (if (lines.isEmpty()) "" else " BT /F1 10 Tf 12 TL 0 0 0 rg 20 100 Td " + lines.joinToString(" ") { "(${escape(it)}) Tj T*" } + " ET")
+            val annotRefs = (if (annotation) listOf(annotBase + 2 * p) else emptyList()) +
+                links.indices.filter { links[it].page == p }.map { linkBase + it }
+            val annots = if (annotRefs.isEmpty()) "" else " /Annots [${annotRefs.joinToString(" ") { "$it 0 R" }}]"
+            val xobj = if (scanned) " /XObject << /Im1 $imageRef 0 R >>" else ""
+            objs += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >>$xobj >> /Contents ${pageIds[p] + 1} 0 R$annots >>"
             objs += "<< /Length ${content.length} >>\nstream\n$content\nendstream"
         }
         if (annotation) for (p in 0 until pages) {
             val ap = "1 0 0 rg 0 0 80 60 re f"
             objs += "<< /Type /Annot /Subtype /Square /Rect [200 20 280 80] /C [1 0 0] /IC [1 0 0] /F 4 /AP << /N ${annotBase + 2 * p + 1} 0 R >> >>"
             objs += "<< /Type /XObject /Subtype /Form /BBox [0 0 80 60] /Length ${ap.length} >>\nstream\n$ap\nendstream"
+        }
+        if (scanned) {
+            val px = "00 40 80 c0 ff c0 80 40 00 40 80 c0 ff c0 80 40>"
+            objs += "<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${px.length} >>\nstream\n$px\nendstream"
+        }
+        for (l in links) {
+            val target = if (l.toPage != null) "/Dest [${pageIds[l.toPage]} 0 R /Fit]" else "/A << /S /URI /URI (${escape(l.uri!!)}) >>"
+            objs += "<< /Type /Annot /Subtype /Link /Rect [${l.rect.joinToString(" ")}] /Border [0 0 0] $target >>"
         }
         if (outline.isNotEmpty()) {
             // Ids in tree order after the root; each item's /Count is its open descendants.
@@ -96,6 +124,8 @@ object TestPdfs {
         // Latin-1: every char above is below U+0100 (titles go through pdfString, which hex-encodes the rest).
         return ByteArray(out.length) { out[it].code.toByte() }
     }
+
+    private fun escape(s: String) = s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
     /** ASCII as a literal string; anything else as UTF-16BE with a byte-order mark, in hex. */
     private fun pdfString(s: String): String =

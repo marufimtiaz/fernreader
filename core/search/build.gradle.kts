@@ -18,6 +18,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":core:epub"))
+            implementation(project(":core:pdf")) // C-118 (5): PdfBookText
             implementation(libs.sqlite.bundled)
             implementation(libs.coroutines.core)
         }
