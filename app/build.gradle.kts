@@ -59,11 +59,28 @@ android {
             isDebuggable = false
         }
     }
+    // C-118 / ADR 0002 (owner decision): release APKs are one per ABI, with no universal APK: PDFium's native code is
+    // ~3-5 MB per ABI. Only release tasks split, so the debug and benchmark APKs the test tools install
+    // (tools/run_suite.sh, tools/power, bench) stay single universal APKs at their usual paths. The Play bundle (.aab) is
+    // split by Play itself and is not affected.
+    val releaseTasks = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+    splits {
+        abi {
+            isEnable = releaseTasks
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+    // The binding also ships 32-bit x86, which no supported device needs (owner decision: the three ABIs above).
+    packaging { jniLibs { excludes += "lib/x86/**" } }
     buildFeatures { compose = true; buildConfig = true }
     // C-049: window animations off while instrumented tests run (Gradle runs; `am instrument --no-window-animation`)
     testOptions { animationsDisabled = true }
     // R-009: the instrumented old-backup restore reads the frozen v1 fixtures of core:data (never copied, never edited).
     sourceSets.getByName("androidTest").assets.directories += "../core/data/src/jvmTest/resources/backup"
+    // C-118: the generated test PDFs (TestPdfs) shared with core:pdf and core:data tests.
+    sourceSets.getByName("androidTest").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -74,12 +91,14 @@ dependencies {
     implementation(project(":core:epub"))
     implementation(project(":core:data"))
     implementation(project(":core:search"))
+    implementation(project(":core:pdf"))
     implementation(project(":ui"))
     implementation(libs.coil.compose) // the app configures the image loader for covers (memory, P-060)
     implementation(libs.webkit)
     implementation(libs.work.runtime) // idle/charging job that finishes unfinished search indexes
     implementation(libs.activity.compose)
-    implementation(libs.coroutines.android)
+    implementation(libs.coroutines.android) // also the coroutines pdfiumandroid uses without declaring them in its POM (ADR 0002 risk 2)
+    implementation(libs.pdfiumandroid) // C-118: PDFium behind PdfEngine (app/.../pdf/PdfiumEngine.kt)
     implementation(libs.serialization.json)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
