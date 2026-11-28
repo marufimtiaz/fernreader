@@ -200,13 +200,14 @@ class PdfReaderTest {
         assertEquals(BookFormat.PDF, graph.db.libraryDao().byId(id)!!.format)
         h.idle()
         assertEquals(0, h.pos().page)
-        assertEquals("Page 1 of 12", Copy.pageLabel(h.a.controller.shownPage.value))
+        withTimeout(5_000) { h.a.controller.shownPage.first { Copy.pageLabel(it) == "Page 1 of 12" } }
         val (x, y) = h.screen()
         val w = h.onMain { h.view.width }.toFloat(); val hh = h.onMain { h.view.height }.toFloat()
         // a tap on the right edge turns at once (tap zones), the left edge goes back
         tapAt(x + w * 0.92f, y + hh / 2)
         assertEquals(1, h.relocate { it.sectionIndex == 1 }.sectionIndex)
-        assertEquals("Page 2 of 12", Copy.pageLabel(h.a.controller.shownPage.value))
+        // the controller collects the same event on its own: wait for it, not just for the view's message
+        withTimeout(5_000) { h.a.controller.shownPage.first { Copy.pageLabel(it) == "Page 2 of 12" } }
         h.idle(); tapAt(x + w * 0.08f, y + hh / 2)
         h.relocate { it.sectionIndex == 0 }
         // a slow leftward drag past a third finishes the turn; a short one snaps back

@@ -413,9 +413,9 @@ class PdfPageView(context: Context) : View(context) {
         val l = layout ?: return
         if (mode == PdfMode.PAGES) {
             if (slideDx != 0f || slideTo >= 0) {
-                drawPage(canvas, l, page, Viewport(), slideDx)
-                if (slideTo >= 0) drawPage(canvas, l, slideTo, Viewport(), slideDx + slideSide(slideTo - page) * width)
-                else neighbourFor(slideDx)?.let { drawPage(canvas, l, it, Viewport(), slideDx + slideSide(it - page) * width) }
+                drawPage(canvas, l, page, FIT, slideDx)
+                if (slideTo >= 0) drawPage(canvas, l, slideTo, FIT, slideDx + slideSide(slideTo - page) * width)
+                else neighbourFor(slideDx)?.let { drawPage(canvas, l, it, FIT, slideDx + slideSide(it - page) * width) }
             } else drawPage(canvas, l, page, vp, 0f)
         } else for (p in visible()) drawPage(canvas, l, p, vp, 0f)
         val shownPage = if (mode == PdfMode.PAGES) page else currentPage()
@@ -750,5 +750,7 @@ class PdfPageView(context: Context) : View(context) {
         const val DOMINANCE = 1.5f
         const val EDGE_RESISTANCE = 0.25f
         const val MIN_FLING = 400f
+        /** A sliding page is drawn fitted (a turn resets the zoom); never the view's own [vp] object. */
+        private val FIT = Viewport()
     }
 }
