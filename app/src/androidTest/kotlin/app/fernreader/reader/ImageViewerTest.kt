@@ -105,20 +105,27 @@ class ImageViewerTest {
         return loc[0] + ((r.getDouble("x") + r.getDouble("w") * fx) * dpr).toInt() to loc[1] + ((r.getDouble("y") + r.getDouble("h") * fy) * dpr).toInt()
     }
 
-    private suspend fun ReaderHarness.goTo(index: Int) {
+    private suspend fun ReaderHarness.goTo(index: Int) = step("go to section $index") {
         drain(); sc.js("window.__readerTest.goIndex($index)")
         relocate(10_000) { it.sectionIndex == index }
         still(); drain()
     }
 
-    private suspend fun ReaderHarness.viewerShown() = withTimeout(10_000) { while (onViewer { it.shown } != true) delay(30) }
-    private suspend fun ReaderHarness.viewerGone() = withTimeout(5_000) {
-        a.controller.state.first { it.image == null }
-        while (onViewer { true } != null) delay(30)
+    /** Names the step a timeout happened in (a bare TimeoutCancellationException says nothing). */
+    private suspend fun <T> step(name: String, block: suspend () -> T): T =
+        try { block() } catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("timed out: $name", e) }
+
+    private suspend fun ReaderHarness.viewerShown() = step("viewer shown") { withTimeout(10_000) { while (onViewer { it.shown } != true) delay(30) } }
+    private suspend fun ReaderHarness.viewerGone() = step("viewer gone") {
+        withTimeout(5_000) {
+            a.controller.state.first { it.image == null }
+            while (onViewer { true } != null) delay(30)
+        }
     }
+    private suspend fun ReaderHarness.imageOpened() = step("image state") { withTimeout(5_000) { a.controller.state.first { it.image != null } } }
 
     /** Waits until the viewer's zoom satisfies [ok] and it no longer redraws (a zoom animation or a tile decode ended). */
-    private suspend fun ReaderHarness.zoomSettles(ok: (Float) -> Boolean): Float = withTimeout(10_000) {
+    private suspend fun ReaderHarness.zoomSettles(ok: (Float) -> Boolean): Float = step("zoom settles") { withTimeout(10_000) {
         var last = -1
         while (true) {
             val (z, d) = onViewer { it.zoom to it.draws } ?: error("viewer closed")
@@ -127,7 +134,7 @@ class ImageViewerTest {
             delay(400)
         }
         @Suppress("UNREACHABLE_CODE") error("unreachable")
-    }
+    } }
 
     private fun tapAt(x: Float, y: Float, down: Long) {
         val ui = inst.uiAutomation
@@ -152,6 +159,7 @@ class ImageViewerTest {
                 sc.onActivity { it.controller.updateSettings { ReaderSettings(tapZones = true) } }
                 h.open(file, withToc = false)
                 h.still(); h.drain()
+                if (h.at!!.sectionIndex != 0) h.goTo(0) // an earlier test's position is resumed
                 block(h)
             } finally {
                 sc.onActivity { it.controller.closeImage(); it.controller.updateSettings { ReaderSettings() } }
@@ -165,7 +173,7 @@ class ImageViewerTest {
         val before = h.at!!
         val p = checkNotNull(h.point("#big")) { "the picture is not on screen" }
         dev.click(p.first, p.second)
-        withTimeout(5_000) { h.a.controller.state.first { it.image != null } }
+        h.imageOpened()
         assertEquals(ShownImage(before.sessionId, "OEBPS/images/harbour.jpg", ALT), h.a.controller.state.value.image)
         h.viewerShown()
         // fitted: decoded at the resolution the screen needs, not the file's 4000 x 3000
@@ -182,7 +190,7 @@ class ImageViewerTest {
         // pinch: zoomed, and once at rest the part on screen is decoded sharp
         obj.pinchOpen(0.9f, 1500)
         val z = h.zoomSettles { it > 1.5f }
-        withTimeout(5_000) { while ((h.onViewer { it.sharpness } ?: 0f) < 0.99f) delay(50) }
+        step("sharp") { withTimeout(5_000) { while ((h.onViewer { it.sharpness } ?: 0f) < 0.99f) delay(50) } }
         assertTrue("pinched zoom $z", z > 1.5f)
         assertTrue("tile ${h.onViewer { it.largestBitmapPixels }} px", h.onViewer { it.largestBitmapPixels }!! <= screen * 4)
         val d1 = h.onViewer { it.draws }!!
@@ -194,7 +202,7 @@ class ImageViewerTest {
         h.zoomSettles { it == 1f }
         doubleTap(cx, cy)
         assertEquals(2.5f, h.zoomSettles { it > 2f }, 0.01f)
-        withTimeout(5_000) { while ((h.onViewer { it.sharpness } ?: 0f) < 0.99f) delay(50) }
+        step("sharp") { withTimeout(5_000) { while ((h.onViewer { it.sharpness } ?: 0f) < 0.99f) delay(50) } }
         // a single tap while zoomed doesn't close
         tapAt(cx.toFloat(), cy.toFloat(), SystemClock.uptimeMillis()); delay(600)
         assertNotNull(h.a.controller.state.value.image)
@@ -228,7 +236,7 @@ class ImageViewerTest {
         h.goTo(1)
         val dot = checkNotNull(h.point("#dot")) { "the inline picture is not on screen" }
         dev.click(dot.first, dot.second)
-        val tap = h.next(5_000) { it as? FromWeb.Tap ?: (it as? FromWeb.ImageTapped)?.let { e -> error("inline picture opened: $e") } }
+        val tap = step("tap on the inline picture") { h.next(5_000) { it as? FromWeb.Tap ?: (it as? FromWeb.ImageTapped)?.let { e -> error("inline picture opened: $e") } } }
         assertNotNull(tap)
         delay(300)
         assertNull(h.a.controller.state.value.image)
@@ -237,13 +245,13 @@ class ImageViewerTest {
         h.goTo(2)
         val linked = checkNotNull(h.point("#linked"))
         dev.click(linked.first, linked.second)
-        h.relocate(10_000) { it.sectionIndex == 4 }
+        step("linked picture followed") { h.relocate(10_000) { it.sectionIndex == 4 } }
         assertNull(h.a.controller.state.value.image)
         // a raster picture in an SVG wrapper (a cover page)
         h.goTo(3)
         val cover = checkNotNull(h.point("image")) { "the SVG image is not on screen" }
         dev.click(cover.first, cover.second)
-        withTimeout(5_000) { h.a.controller.state.first { it.image != null } }
+        h.imageOpened()
         assertEquals("OEBPS/images/cover.jpg", h.a.controller.state.value.image?.path)
         h.viewerShown()
         dev.pressBack()
