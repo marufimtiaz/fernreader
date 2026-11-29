@@ -48,7 +48,7 @@ class TocJumpTest {
                 if (!dev.wait(Until.hasObject(By.desc(Copy.contents)), 3_000)) dev.click(dev.displayWidth / 2, dev.displayHeight / 2)
                 assertTrue(dev.wait(Until.hasObject(By.desc(Copy.contents)), 3_000))
                 dev.findObject(By.desc(Copy.contents)).click()
-                assertTrue(dev.wait(Until.hasObject(By.text(Copy.close)), 3_000))
+                assertTrue(dev.wait(Until.hasObject(By.desc(Copy.close)), 3_000))
             }
             openToc()
             val jumped = async(start = CoroutineStart.UNDISPATCHED) { a.reader.events.filterIsInstance<FromWeb.Relocate>().first() }

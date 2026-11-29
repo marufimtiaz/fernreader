@@ -2,6 +2,7 @@ package app.fernreader.reader.search
 
 import app.fernreader.ui.BarIcon
 import app.fernreader.ui.IconLabel
+import app.fernreader.ui.PanelBar
 import app.fernreader.ui.theme.AppIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,10 +89,10 @@ fun SearchPanel(
     LaunchedEffect(st.runId, st.done) { if (st.done) { withFrameNanos { }; search.reportDone(st.runId, st.total) } }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PanelBar(onClose = onDismiss, Modifier.padding(top = 8.dp, end = 12.dp)) {
                 OutlinedTextField(
                     value = st.query, onValueChange = search::setQuery,
-                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    modifier = Modifier.weight(1f).padding(start = 4.dp).focusRequester(focus),
                     singleLine = true,
                     placeholder = { Text(Copy.searchInBook) },
                     trailingIcon = if (st.query.isNotEmpty()) ({
@@ -100,7 +101,6 @@ fun SearchPanel(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search.submit(); keyboard.clearFocus() }),
                 )
-                TextButton(onClick = onDismiss) { IconLabel(AppIcons.Close, Copy.close) }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilterChip(selected = st.wholeWord, onClick = search::toggleWholeWord, label = { Text(Copy.wholeWords) })

@@ -93,7 +93,7 @@ class BookmarksTest {
             // (UiAutomator's view of a changed Compose node can lag, so what disappears is checked in the state)
             withTimeout(5_000) { c.state.first { it.bookmarks.isEmpty() && !it.bookmarked } }
             assertEquals(Notice.BookmarkRemoved, c.state.value.notice)
-            dev.findObject(By.text(Copy.close)).click()
+            dev.findObject(By.desc(Copy.close)).click()
             assertTrue(dev.wait(Until.gone(By.desc(Copy.bookmarkedPage)), 3_000))
 
             // Toggle off again from the button: add, then the filled button removes it
@@ -125,13 +125,13 @@ class BookmarksTest {
             assertTrue("panel opens", dev.wait(Until.hasObject(By.text(Copy.bookmarksTab)), 3_000))
             assertTrue("empty contents tab says so", dev.wait(Until.hasObject(By.text(Copy.noContents)), 3_000))
             assertTrue("title row names the book", dev.hasObject(By.text(title)))
-            assertTrue(dev.hasObject(By.text(Copy.close)))
+            assertTrue(dev.hasObject(By.desc(Copy.close)))
             dev.findObject(By.text(Copy.bookmarksTab)).click()
             clearCache()
             assertTrue("bookmark row", dev.wait(Until.hasObject(By.desc(Copy.removeBookmark)), 5_000))
             dev.findObject(By.desc(Copy.removeBookmark)).click()
             withTimeout(5_000) { c.state.first { it.bookmarks.isEmpty() } }
-            dev.findObject(By.text(Copy.close)).click()
+            dev.findObject(By.desc(Copy.close)).click()
             withTimeout(3_000) { c.state.first { !it.tocVisible } }
             h.stop()
         }
