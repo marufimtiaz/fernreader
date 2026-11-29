@@ -808,6 +808,8 @@ class ReaderController(
             st.externalLink != null -> { cancelExternalLink(); true }
             // C-073: Back during a slider drag cancels it: the controls close (the slider with them), nothing seeks.
             _seekPreview.value != null && s?.seekSent == null && st.chromeVisible -> { cancelSeek(); _state.update { it.copy(chromeVisible = false) }; true }
+            // C-125 (3): Back in the card's More list returns to its colours and buttons first.
+            s != null && selectionCard.closeMore() -> true
             // A selection first: Back never reaches the WebView (OnBackInvokedCallback), so it is dismissed here.
             s != null && (s.selection != null || selectionCard.shown) -> { endSelection(s); true }
             st.annotationSheet != null -> { closeAnnotationSheet(); true }
@@ -1034,7 +1036,7 @@ class ReaderController(
     /** The selection ends: the card closes and the view is told to remove it. */
     private fun endSelection(s: Session) {
         s.selection = null
-        selectionCard.hide()
+        selectionCard.close()
         readerView.send(ToWeb.ClearSelection())
     }
 

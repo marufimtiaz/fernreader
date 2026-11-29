@@ -495,7 +495,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         selection = null; pressed = null; selGen++
         if (drag == Drag.FIRST || drag == Drag.LAST || drag == Drag.WORD) drag = Drag.NONE
         selPaths.clear(); firstRect = null; lastRect = null
-        if (cardOpen) { cardOpen = false; card?.hide() }
+        if (cardOpen) { cardOpen = false; card?.close() }
         if (had) {
             host.redraw()
             if (notify) listener?.onSelection(null, "")

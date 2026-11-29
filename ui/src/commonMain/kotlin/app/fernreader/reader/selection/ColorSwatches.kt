@@ -47,9 +47,8 @@ object HighlightPalette {
 @Composable
 fun ColorSwatches(
     current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, spacing: Dp = 2.dp,
-    /** RadioButton: a choice (the sheet). Button: each dot is an action, the marked one too (the selection card). */
-    role: Role = Role.RadioButton,
 ) {
+    val role = Role.RadioButton
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(spacing)) {
         for (id in HighlightColors.ALL) {
             val selected = id == current

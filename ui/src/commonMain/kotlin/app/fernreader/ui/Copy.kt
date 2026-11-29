@@ -323,11 +323,8 @@ object Copy {
     const val selSearch = "Search in book"
     const val selCopy = "Copy"
     const val selShare = "Share"
-    /** C-124: the card's visible label for [selSearch] (the spoken label stays the full name). */
-    const val selSearchShort = "Search"
     /** C-124 (3): the card's button for the system text actions (Translate, dictionaries, ...). */
     const val selMore = "More text actions"
-    const val selMoreShort = "More"
     /** C-124: the selection card's accessibility label. */
     const val selCard = "Selection actions"
     fun highlightColorName(id: String) = when (id) {

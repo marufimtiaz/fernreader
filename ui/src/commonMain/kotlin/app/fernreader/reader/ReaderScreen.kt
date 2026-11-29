@@ -52,6 +52,7 @@ import app.fernreader.reader.controls.ReaderTopBar
 import app.fernreader.reader.controls.BarSlide
 import app.fernreader.reader.settings.ReaderSheet
 import app.fernreader.reader.selection.SelectionCardActions
+import app.fernreader.reader.selection.SelectionCardColors
 import app.fernreader.reader.selection.SelectionCardHost
 import app.fernreader.reader.annotations.AnnotationSheetPanel
 import app.fernreader.reader.contents.HighlightsList
@@ -153,7 +154,7 @@ fun ReaderScreen(
         }
         if (s.searchVisible && s.error == null) SearchPanel(c.searcher, onDismiss = c::hideSearch, pageOf = c::searchHitPage)
         // C-124: the card over a text selection (placed and hidden by the view that owns the selection).
-        if (s.error == null) SelectionCardHost(c.selectionCard, settings.highlightColor, remember(c) {
+        if (s.error == null) SelectionCardHost(c.selectionCard, settings.highlightColor, SelectionCardColors.of(shown.theme.resolve(systemDark)), remember(c) {
             SelectionCardActions(
                 color = { c.highlightSelection(it) }, underline = c::underlineSelection, copy = c::copySelection,
                 search = c::searchSelection, share = c::shareSelection, app = c::processTextSelection,
