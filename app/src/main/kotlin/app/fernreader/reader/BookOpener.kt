@@ -31,7 +31,8 @@ import java.io.IOException
 /**
  * Opens books for the reader on the I/O dispatcher (R-005). Keeps the most recently closed session open and
  * registered ("warm"): reopening the same, unchanged file reuses it, and the JS host reuses its parsed book for
- * the same session id (P-016, C-014). Opening any other book closes the warm session.
+ * the same session id (P-016, C-014). Opening any other EPUB closes the warm session; a PDF (its own view) leaves it
+ * warm (C-122: switching tabs between an EPUB and a PDF).
  *
  * M8 (P-014, P-023, P-061, R-006): a book with a spine document over [policy]'s threshold is split by the [Chunker]
  * into the cache [chunkStore] gives for its file (built once, loaded on later opens), and the session serves the
@@ -73,12 +74,11 @@ class BookOpener(
             current = null
             currentPdf?.let { closePdf(it) }
             warm?.let { w ->
-                warm = null
                 if (!w.forgotten && w.ref == ref && w.policy == policy && w.stamp == runCatching { sources.stamp(ref) }.getOrNull()) {
+                    warm = null
                     current = w
                     return@withContext OpenResult.Ok(w.id, w.cdDigest, w.size, w.map)
                 }
-                server.unregister(w.id); w.closeQuietly()
             }
             // Any failure becomes a reason (R-002): providers may throw IllegalArgumentException,
             // IllegalStateException, UnsupportedOperationException or their own RuntimeExceptions.
@@ -86,9 +86,13 @@ class BookOpener(
                 sources.open(ref)
             } catch (e: Exception) {
                 logFailure(ref, e, warn)
+                dropWarm()
                 return@withContext OpenResult.Failed(OpenFailure.NO_ACCESS)
             }
+            // C-122: a PDF shows in its own view, so the warm EPUB (the last book the WebView showed) stays warm: switching
+            // back to it from the PDF's tab reuses it. It holds its file and parsed index only, and does no work.
             if (pdf != null && looksLikePdf(opened.source)) return@withContext openPdf(ref, opened, pdf)
+            dropWarm()
             val (zip, stamp) = try {
                 ZipReader.open(opened.source) to sources.stamp(ref)
             } catch (e: Exception) {
@@ -215,6 +219,11 @@ class BookOpener(
     fun bookText(sessionId: String): BookText? =
         pdfBook(sessionId)?.let { b -> PdfBookText(b.document) { !b.closed } } // C-118 (5): page = section, at background priority
             ?: current?.takeIf { it.id == sessionId }?.let { ZipBookText(it.zip) }
+
+    /** Under [lock]: the warm session is closed for good (another EPUB opens: one warm book, P-060). */
+    private fun dropWarm() {
+        warm?.let { w -> warm = null; server.unregister(w.id); w.closeQuietly() }
+    }
 
     /** Current session becomes the warm one; the previous warm session is closed for good. */
     private fun retire(s: BookSession) {

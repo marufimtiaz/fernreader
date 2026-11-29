@@ -44,6 +44,7 @@ import app.fernreader.library.releaseCoverMemory
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withTimeoutOrNull
@@ -244,6 +245,12 @@ class MainActivity : ComponentActivity() {
         imageShown = controller.state.map { it.image }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         val windowInputs = controller.state.map(ReaderWindowInputs::of)
             .stateIn(lifecycleScope, SharingStarted.Eagerly, ReaderWindowInputs.of(controller.state.value))
+        // C-122: the open book's tab learns which library book it holds (and merges with another tab of the same book).
+        lifecycleScope.launch {
+            controller.state.map { st -> st.bookId?.let { id -> st.source?.let { Triple(it.key, id, st.title) } } }.distinctUntilChanged().collect { t ->
+                if (t != null) graph.tabs.identify(t.first, t.second, t.third)
+            }
+        }
         controller.setSystemDark(resources.configuration.systemDark()) // C-105: before the first open, so no light flash
         readPowerSave() // C-107: likewise for Battery Saver's Black
         setContent {
@@ -291,7 +298,8 @@ class MainActivity : ComponentActivity() {
                     onGrantAccess = access::request, onLeave = ::finish,
                     onOpen = ::openBook, onBack = { goBack() }, onRescan = graph.scans::rescan,
                     onLibraryShown = graph.scans::onViewShown,
-                    onForget = { ref -> graph.appScope.launch { graph.library.forget(ref) } },
+                    onForget = { ref -> graph.tabs.close(ref.key); graph.appScope.launch { graph.library.forget(ref) } },
+                    tabs = tabsUi,
                     pages = { route ->
                         AppPages(route, nav, graph, settingsState, controller, pageActions, BuildConfig.VERSION_NAME,
                             readAsset = { name -> assets.open(name).use { it.readBytes().decodeToString() } })
@@ -368,6 +376,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.post {
             Probe.ev("first_frame")
             graph.scans.onAppStart() // incremental scan, after the first frame (P-001)
+            graph.tabs.load() // C-122: the stored tabs, after the first frame too
             lifecycleScope.launch {
                 if (nav.top == Route.Library) withTimeoutOrNull(2_000) {
                     library.ui.first { it.loaded && (it.total > 0 || it.scan.lastComplete != null) }
@@ -461,15 +470,68 @@ class MainActivity : ComponentActivity() {
         return d.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.map { it.refreshRate }
     }
 
+    /**
+     * Opens a book (library, picker, open-with, bench) in the reader. C-122: in its tab: a new one, or the one already open
+     * for it. The controller closes the book shown before (its last position stored first) and opens this one where it
+     * was left: switching tabs is this same open, with every open-time optimisation.
+     */
     fun openBook(ref: SourceRef) {
         if (webViewTooOld) return
         Probe.ev("tap_book", ref.key)
+        val graph = (application as EpubReaderApp).graph
+        graph.tabs.open(ref.key)
         watch?.stop()
         watch = (ref as? SourceRef.File)?.let { FileWatch(it.path) { controller.fileGone() }.start() }
         controller.open(ref)
-        (application as EpubReaderApp).graph.covers.setPaused(true)
+        graph.covers.setPaused(true)
         releaseCoverMemory(this)
         if (nav.top != Route.Reader) nav.push(Route.Reader)
+    }
+
+    /** C-122: what the reader screen's tabs button and switcher use. */
+    private val tabsUi by lazy {
+        val graph = (application as EpubReaderApp).graph
+        app.fernreader.reader.tabs.TabsUi(
+            graph.tabs.state,
+            details = { tab -> withContext(Dispatchers.IO) { tabDetails(tab) } },
+            switchTo = ::switchTab, close = ::closeTab, closeAll = ::closeAllTabs,
+        )
+    }
+
+    /** C-122: a tab's book as the switcher shows it: the library's title and cover thumbnail, and the stored position. */
+    private suspend fun tabDetails(tab: app.fernreader.reader.tabs.OpenTab): app.fernreader.reader.tabs.TabDetails? {
+        val graph = (application as EpubReaderApp).graph
+        val id = tab.bookId ?: graph.library.knownBookId(SourceRef.fromKey(tab.key)) ?: return null
+        val b = graph.db.libraryDao().byId(id)
+        return app.fernreader.reader.tabs.TabDetails(b?.title, b?.coverThumb?.ifEmpty { null }, graph.library.position(id)?.fraction)
+    }
+
+    /** C-122: the switcher's tap: the current book stays as it is; another opens in its place, where it was left. */
+    fun switchTab(key: String) {
+        val st = controller.state.value
+        if (key == (application as EpubReaderApp).graph.tabs.current && st.open && st.error == null && st.source?.key == key) { controller.hideTabs(); return }
+        Probe.ev("tab_switch", key)
+        openBook(SourceRef.fromKey(key))
+    }
+
+    /**
+     * C-122: closes a tab. Closing the current one opens the most recently used remaining tab (the switcher stays, over
+     * it), or, for the last one, returns to the library.
+     */
+    fun closeTab(key: String) {
+        val tabs = (application as EpubReaderApp).graph.tabs
+        val wasCurrent = key == tabs.current
+        tabs.close(key)
+        if (!wasCurrent || nav.top != Route.Reader) return
+        val next = tabs.current
+        if (next == null) leaveReader()
+        else { openBook(SourceRef.fromKey(next)); controller.showTabs() }
+    }
+
+    /** C-122: "Close all": no tabs, back to the library. */
+    fun closeAllTabs() {
+        (application as EpubReaderApp).graph.tabs.closeAll()
+        if (nav.top == Route.Reader) leaveReader()
     }
 
     /**
@@ -525,23 +587,26 @@ class MainActivity : ComponentActivity() {
         return type == "application/json" || type == "text/json" || name.endsWith(".json")
     }
 
+    /** Closes the book shown and leaves the reader (Back, C-122 closing the last tab). Never waits for the engine (R-005). */
+    private fun leaveReader() {
+        watch?.stop(); watch = null
+        controller.close()
+        (application as EpubReaderApp).graph.covers.setPaused(false)
+        when (view) {
+            View.COLD -> finish()
+            View.WARM -> { view = View.NONE; nav.pop(); moveTaskToBack(true) }
+            View.NONE -> {
+                nav.pop(); Probe.ev("home_shown")
+                // R-005 (bench/robust_r005.sh): the first frame drawn with the library, after the Back key
+                if (Probe.enabled) window.decorView.postOnAnimation { window.decorView.post { Probe.ev("home_frame", "since_back_key=${SystemClock.uptimeMillis() - backKeyAt}") } }
+            }
+        }
+    }
+
     /** Returns false when Back should leave the app. Leaving the reader never waits for the engine (R-005). */
     fun goBack(): Boolean = when (nav.top) {
         Route.Reader -> {
-            if (!controller.backInside()) {
-                watch?.stop(); watch = null
-                controller.close()
-                (application as EpubReaderApp).graph.covers.setPaused(false)
-                when (view) {
-                    View.COLD -> finish()
-                    View.WARM -> { view = View.NONE; nav.pop(); moveTaskToBack(true) }
-                    View.NONE -> {
-                        nav.pop(); Probe.ev("home_shown")
-                        // R-005 (bench/robust_r005.sh): the first frame drawn with the library, after the Back key
-                        if (Probe.enabled) window.decorView.postOnAnimation { window.decorView.post { Probe.ev("home_frame", "since_back_key=${SystemClock.uptimeMillis() - backKeyAt}") } }
-                    }
-                }
-            }
+            if (!controller.backInside()) leaveReader() // C-122: the tabs stay
             true
         }
         Route.Library -> library.back()

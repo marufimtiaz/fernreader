@@ -117,6 +117,10 @@ data class ReaderUiState(
     val pdf: Boolean = false,
     /** C-120: the picture shown in the full-screen image viewer over the page; Back, a tap or a flick down closes it; a long-press on the picture opens it. */
     val image: ShownImage? = null,
+    /** C-122: the open book's library id, once `opened` has recorded it (its tab learns which book it holds). */
+    val bookId: String? = null,
+    /** C-122: the tab switcher is shown over the page; Back closes it. */
+    val tabsVisible: Boolean = false,
 )
 
 /** C-120: a picture of the open book in the image viewer: its entry [path] in session [sessionId], and its [alt] text. */
@@ -750,7 +754,7 @@ class ReaderController(
     }
 
     private fun somethingOverThePage(st: ReaderUiState) = st.error != null || st.tocVisible || st.searchVisible || st.sheetVisible ||
-        st.footnoteOpen || st.externalLink != null || st.annotationSheet != null || st.image != null
+        st.footnoteOpen || st.externalLink != null || st.annotationSheet != null || st.image != null || st.tabsVisible
 
     /**
      * C-102: whether a gesture from the right edge may take hold of the Contents panel now: a book is shown, with nothing over
@@ -797,6 +801,7 @@ class ReaderController(
         val st = _state.value
         val s = session
         return when {
+            st.tabsVisible -> { hideTabs(); true } // C-122: the switcher covers everything
             st.image != null -> { closeImage(); true }
             st.externalLink != null -> { cancelExternalLink(); true }
             // C-073: Back during a slider drag cancels it: the controls close (the slider with them), nothing seeks.
@@ -861,6 +866,9 @@ class ReaderController(
     fun hideToc() = _state.update { it.copy(tocVisible = false) }
     fun showSearch() { probe.ev("search_open", ""); _state.update { it.copy(searchVisible = true, chromeVisible = false) }; searcher.loadHistory() }
     fun hideSearch() = _state.update { it.copy(searchVisible = false) }
+    /** C-122: the tab switcher (also over an error screen: another tab may still open). */
+    fun showTabs() { probe.ev("tabs_open", ""); _state.update { it.copy(tabsVisible = true, chromeVisible = false) } }
+    fun hideTabs() = _state.update { it.copy(tabsVisible = false) }
 
     /** F-051 entry point: opens the search panel and runs [text] (the selected text, from M6). */
     fun searchFor(text: String) {
@@ -1354,7 +1362,7 @@ class ReaderController(
                     fixedLayoutBook.value = true
                     bookNumbers.setPages(BookPages.fixedLayout(m.sections), s.map)
                 }
-                _state.update { it.copy(title = m.title, authors = m.authors, toc = m.toc) }
+                _state.update { it.copy(title = m.title, authors = m.authors, toc = m.toc, bookId = rec.bookId) }
                 watchBookmarks(s, rec.bookId)
                 watchAnnotations(s) // only if the first page was already painted
                 if (m.fixedLayout) {

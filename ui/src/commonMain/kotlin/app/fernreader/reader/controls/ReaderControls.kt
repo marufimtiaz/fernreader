@@ -1,6 +1,16 @@
 package app.fernreader.reader.controls
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +64,8 @@ class ControlActions(
     val cancelSeek: () -> Unit,
     /** C-073: the title was tapped: show the full title and the authors. */
     val bookInfo: () -> Unit,
+    /** C-122: the tabs button: open the tab switcher. Null: no tabs button. */
+    val tabs: (() -> Unit)? = null,
 )
 
 /**
@@ -61,7 +73,7 @@ class ControlActions(
  * contents. Rounded where it meets the page; floats over the page (it never changes the page's size).
  */
 @Composable
-fun ReaderTopBar(bookTitle: String, bookmarked: Boolean, a: ControlActions, modifier: Modifier = Modifier) {
+fun ReaderTopBar(bookTitle: String, bookmarked: Boolean, a: ControlActions, modifier: Modifier = Modifier, tabCount: Int = 0) {
     Surface(
         modifier.fillMaxWidth(),
         shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
@@ -82,6 +94,26 @@ fun ReaderTopBar(bookTitle: String, bookmarked: Boolean, a: ControlActions, modi
             else BarIcon(AppIcons.Bookmark, Copy.addBookmark, onClick = a.bookmark)
             // Always enabled: the panel also holds the bookmarks and highlights, which a book without a TOC has too.
             BarIcon(AppIcons.Contents, Copy.contents, onClick = a.contents)
+            a.tabs?.let { if (tabCount > 0) TabsButton(tabCount, it) }
+        }
+    }
+}
+
+/**
+ * C-122: the tabs button: the number of open books in a rounded square (the same 24 dp glyph size and 48 dp target as
+ * the bar's icons), with a tooltip and an accessible name that say how many.
+ */
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun TabsButton(count: Int, onClick: () -> Unit) {
+    val label = Copy.tabsButton(count)
+    TooltipBox(TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        IconButton(onClick = onClick, Modifier.semantics { contentDescription = label }) {
+            val color = LocalContentColor.current
+            Box(Modifier.size(22.dp).border(2.dp, color, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) {
+                Text(if (count > 99) "99+" else "$count", color = color, maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (count > 9) 9.sp else 12.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp))
+            }
         }
     }
 }

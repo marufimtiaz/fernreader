@@ -26,5 +26,9 @@ class SettingsStore(private val db: AppDatabase, private val clock: HybridClock)
         const val LIBRARY_SORT = "library.sort"
         /** C-121: the library's filters (the form LibraryFilter.encode writes). */
         const val LIBRARY_FILTER = "library.filter"
+        /** C-122: the reader's open books (tabs). This device's file paths: never exported or restored by a backup. */
+        const val READER_TABS = "reader.tabs"
+        /** Settings that belong to this device only and stay out of backups (F-090). */
+        val LOCAL_KEYS = setOf(READER_TABS)
     }
 }
