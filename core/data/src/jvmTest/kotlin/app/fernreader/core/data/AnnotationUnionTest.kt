@@ -184,6 +184,91 @@ class AnnotationUnionTest {
         assertEquals(Recolor("cross"), AnnotationUnion.plan(listOf(cross), "pdf:p=13;c=10-30", 13, "highlight", crossPages = false))
     }
 
+    // ---- C-129: restyle and open-time tidy ----
+
+    private fun colored(a: Annotation, color: String, updated: Long = a.updatedAt) = a.copy(color = color, updatedAt = updated)
+
+    @Test fun restyle_into_a_highlight_it_lies_inside_merges_into_that_one_in_its_own_colour() {
+        val para = colored(ann("para", epub(0, 100), note = "p"), "yellow")
+        val word = colored(ann("word", epub(40, 45), style = "underline", note = "w"), "blue")
+        val m = assertIs<Merge>(AnnotationUnion.restyle(listOf(para, word), word, "highlight"))
+        assertEquals("para", m.keep.id, "the earliest keeps its id")
+        assertEquals(listOf("word"), m.remove.map { it.id })
+        assertEquals(epub(0, 100), m.cfi)
+        assertEquals("blue", m.color, "the colour of the annotation being changed")
+        assertEquals("p\n\nw", m.note, "notes joined in book order")
+        assertEquals("Ch para", m.chapter)
+        assertTrue(m.pieces.none { it.id == null }, "no new selection among the pieces")
+    }
+
+    @Test fun restyle_keeps_the_restyled_ones_id_when_it_is_the_earliest_and_joins_several() {
+        val word = ann("word", epub(10, 30), style = "underline")
+        val a = ann("a", epub(0, 12))
+        val b = ann("b", epub(25, 40))
+        val far = ann("far", epub(50, 60))
+        val m = assertIs<Merge>(AnnotationUnion.restyle(listOf(word, a, b, far), word, "highlight"))
+        assertEquals("word", m.keep.id)
+        assertEquals("highlight", m.keep.style, "kept with its new style")
+        assertEquals(setOf("a", "b"), m.remove.map { it.id }.toSet())
+        assertEquals(epub(0, 40), m.cfi)
+    }
+
+    @Test fun restyle_with_nothing_of_the_new_style_overlapping_only_changes_the_style() {
+        val h = ann("h", epub(0, 10))
+        val u = ann("u", epub(4, 8), style = "underline")
+        assertEquals(Add, AnnotationUnion.restyle(listOf(h, u), u, "underline"), "a colour-only change of style: nothing to join")
+        // restyling the highlight to underline puts it on the underline's layer, where they overlap: joined
+        assertEquals(epub(0, 10), assertIs<Merge>(AnnotationUnion.restyle(listOf(h, u), h, "underline")).cfi)
+        val touching = ann("t", epub(10, 20), style = "underline")
+        assertEquals(Add, AnnotationUnion.restyle(listOf(h, touching), touching, "highlight"), "touching end to start")
+        assertEquals(Add, AnnotationUnion.restyle(listOf(touching), touching, "highlight"))
+    }
+
+    @Test fun pdf_restyle_merges_on_the_page_and_across_pages_only_in_scroll_mode() {
+        val para = pdf("para", "pdf:p=4;c=0-200")
+        val word = pdf("word", "pdf:p=4;c=50-55", style = "underline")
+        val m = assertIs<Merge>(AnnotationUnion.restyle(listOf(para, word), word, "highlight", crossPages = false))
+        assertEquals("pdf:p=4;c=0-200", m.cfi)
+        val cross = pdf("cross", "pdf:p=3;c=900-4:60")
+        assertEquals(Add, AnnotationUnion.restyle(listOf(cross, word), word, "highlight", crossPages = false))
+        assertEquals("pdf:p=3;c=900-4:60", assertIs<Merge>(AnnotationUnion.restyle(listOf(cross, word), word, "highlight")).cfi)
+    }
+
+    @Test fun tidy_finds_nothing_when_none_overlap() {
+        val list = listOf(ann("a", epub(0, 10)), ann("b", epub(10, 20)), ann("u", epub(0, 20), style = "underline"), ann("c", "epubcfi(/6/6!/4/2,/1:0,/1:20)"))
+        assertEquals(emptyList(), AnnotationUnion.tidy(list))
+        assertEquals(emptyList(), AnnotationUnion.tidy(emptyList()))
+    }
+
+    @Test fun tidy_merges_a_pile_and_chains_in_the_most_recently_updated_colour() {
+        val para = colored(ann("para", epub(0, 100), note = "p"), "yellow", updated = 50)
+        val pile = (1..4).map { colored(ann("w$it", epub(40, 45), note = if (it == 2) "two" else null), "c$it", updated = 10L + it) }
+        val chainA = colored(ann("x", epub(200, 210)), "green", updated = 5)
+        val chainB = colored(ann("y", epub(205, 220)), "pink", updated = 60)
+        val chainC = colored(ann("z", epub(215, 230)), "blue", updated = 7)
+        val alone = ann("alone", epub(300, 310))
+        val u = ann("u", epub(40, 45), style = "underline")
+        val ms = AnnotationUnion.tidy(listOf(chainC, alone, pile[2], para, chainA, u, pile[0], chainB, pile[1], pile[3]).shuffled(kotlin.random.Random(7)))
+        assertEquals(2, ms.size)
+        val p = ms.single { it.keep.id == "para" }
+        assertEquals(setOf("w1", "w2", "w3", "w4"), p.remove.map { it.id }.toSet())
+        assertEquals(epub(0, 100), p.cfi)
+        assertEquals("yellow", p.color, "para was updated last")
+        assertEquals("p\n\ntwo", p.note)
+        val c = ms.single { it.keep.id == "x" }
+        assertEquals(epub(200, 230), c.cfi, "a chain joins through the middle one")
+        assertEquals("pink", c.color)
+    }
+
+    @Test fun tidy_pdf_merges_across_a_page_break() {
+        val cross = pdf("cross", "pdf:p=3;c=900-4:60", at = 1)
+        val local = pdf("local", "pdf:p=4;c=30-80", at = 2)
+        val other = pdf("other", "pdf:p=5;c=0-10", at = 3)
+        val m = AnnotationUnion.tidy(listOf(local, other, cross)).single()
+        assertEquals("cross", m.keep.id)
+        assertEquals("pdf:p=3;c=900-4:80", m.cfi)
+    }
+
     // ---- the store: one write, ids and tombstones ----
 
     private var now = 1000L
@@ -214,5 +299,12 @@ class AnnotationUnionTest {
         assertNull(store.merge(a.id, listOf(b.id), epub(0, 30), 1, "ab", "Ch", "blue", null))
         assertNull(store.merge("nope", emptyList(), epub(0, 30), 1, "ab", "Ch", "blue", null))
         assertEquals(listOf(a), store.annotations("b1").first())
+    }
+
+    @Test fun merge_with_a_style_writes_it() = runTest {
+        val u = store.add("b1", epub(4, 8), 1, "quic", "Ch", "blue", "underline")
+        val m = store.merge(u.id, emptyList(), epub(4, 8), 1, "quic", "Ch", "blue", null, style = "highlight")!!
+        assertEquals("highlight", m.style)
+        assertEquals("highlight", db.annotationDao().anyRow(u.id)!!.style)
     }
 }
