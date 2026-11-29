@@ -1,6 +1,7 @@
 package app.fernreader.reader
 
 import app.fernreader.settled
+import app.fernreader.waitFresh
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipboardManager
@@ -88,6 +89,14 @@ class SelectionMenuTest {
 
     private fun cardGone(ms: Long = 3_000): Boolean = dev.wait(Until.gone(By.desc(Copy.selCard)), ms)
 
+    /** Nothing labelled [desc] on screen (UiAutomator's node cache can keep a node Compose removed: [waitFresh]). */
+    private fun gone(desc: String, ms: Long = 3_000): Boolean = waitFresh(ms) { !dev.hasObject(By.desc(desc)) }
+
+    /** The More list's test entry, once shown. */
+    private fun listEntry(): UiObject2 { assertTrue("the More list shows", waitFresh(3_000) { dev.hasObject(By.desc("C124 Test Action")) }); return button("C124 Test Action") }
+
+    private fun listGone() = gone("C124 Test Action")
+
     /** A button of the card, by its spoken label. */
     private fun button(label: String): UiObject2 = dev.settled(By.desc(label), 3_000) ?: error("card button \"$label\" not found; screen: ${screenTexts()}")
 
@@ -156,7 +165,7 @@ class SelectionMenuTest {
         val pageSelection = sc.selectionText()
         assertEquals("the web side reports the page's own selection string", pageSelection, sel.text)
         assertEquals("Prince", pageSelection!!.trim())
-        shot("C124-epub-light.png")
+        shot("C125-epub-light.png")
         assertNoSystemToolbar()
         var alive = false
         sc.onActivity { alive = (it.reader.webView as ReaderWebView).selectionModeAlive }
@@ -164,12 +173,25 @@ class SelectionMenuTest {
         // Both rows: six colours and Underline; Copy, Search, Share (More only with a text action installed: the test APK has one).
         for (id in app.fernreader.core.data.HighlightColors.ALL) button(Copy.highlightColorName(id))
         for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore)) button(l)
-        // Every button a 48 dp target.
-        val min = (48 * inst.targetContext.resources.displayMetrics.density).toInt() - 1
-        for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore, Copy.highlightColorName("yellow"))) {
-            val b = button(l).visibleBounds
-            assertTrue("$l is ${b.width()}x${b.height()} px, at least $min", b.width() >= min && b.height() >= min)
+        // C-125: every button a 40 dp target; the buttons are icons only (their names spoken, no text shown).
+        val density = inst.targetContext.resources.displayMetrics.density
+        val min = (40 * density).toInt() - 1
+        val dots = app.fernreader.core.data.HighlightColors.ALL.map(Copy::highlightColorName)
+        // A dot's 40 dp slot overlaps its neighbours' (C-125: "may overlap the gap") and a tap goes to the nearest dot, so
+        // the part that is its alone (what accessibility reports) is the 28 dp dot pitch wide and 40 dp or more high.
+        val dotW = (28 * density).toInt() - 1
+        for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore) + dots) {
+            val o = button(l)
+            val b = o.visibleBounds
+            val minW = if (l in dots) dotW else min
+            assertTrue("$l is ${b.width()}x${b.height()} px, at least ${minW}x$min", b.width() >= minW && b.height() >= min)
+            assertTrue("$l shows no text", o.text.isNullOrEmpty() && o.findObjects(By.textStartsWith("")).all { it.text.isNullOrEmpty() })
         }
+        assertTrue("no text in the card: ${card().findObjects(By.textStartsWith("")).map { it.text }}", card().findObjects(By.textStartsWith("")).all { it.text.isNullOrEmpty() })
+        // C-125 (2): one row; at most about 60 % of the C-124 card's height (two 48 dp rows and padding: 104 dp).
+        val dot = button(Copy.highlightColorName("yellow")).visibleBounds
+        assertEquals("one row: Copy level with the dots", dot.centerY(), button(Copy.selCopy).visibleBounds.centerY())
+        assertTrue("card ${box.height()} px (${box.height() / density} dp), at most 60 % of $C124_CARD_DP dp", box.height() <= 0.6 * C124_CARD_DP * density)
         assertFalse("the card does not cover the word: card $box, word $word", Rect.intersects(box, word))
         assertFalse("selection still there with the card open", sc.selectionText().isNullOrEmpty())
         button(Copy.selCopy).click()
@@ -178,6 +200,9 @@ class SelectionMenuTest {
         assertNull("the selection is cleared after Copy", sc.selectionText())
         assertTrue("the card closes", cardGone())
     }
+
+    /** C-124's card height on this screen (two 48 dp rows and 4 dp padding above and below), the C-125 measure. */
+    private val C124_CARD_DP = 104
 
     @Test fun a_colour_dot_highlights_in_that_colour_in_one_tap(): Unit = run { hr, sc ->
         val bookId = graph.library.knownBookId(SourceRef.File(warAndPeace().path))!!
@@ -245,12 +270,12 @@ class SelectionMenuTest {
     @Test fun more_lists_the_system_text_actions_and_one_gets_the_text(): Unit = run { hr, sc ->
         val sel = hr.longPress("Prince")
         button(Copy.selMore).click()
-        val entry = button("C124 Test Action")
+        val entry = listEntry()
         assertTrue("the list is in the card", card().visibleBounds.contains(entry.visibleBounds))
-        assertFalse("the rows are replaced by the list", dev.hasObject(By.desc(Copy.selCopy)))
+        assertTrue("the buttons are replaced by the list", gone(Copy.selCopy))
         assertFalse("no Select all", dev.hasObject(By.desc("Select all")) || dev.hasObject(By.text("Select all")))
         assertFalse("no Web search", dev.hasObject(By.desc("Web search")) || dev.hasObject(By.text("Web search")))
-        shot("C124-more-list.png")
+        shot("C125-more-list.png")
         val (m, seen) = block(Intent.ACTION_PROCESS_TEXT)
         try {
             entry.click()
@@ -264,6 +289,58 @@ class SelectionMenuTest {
         hr.next(3_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi == null } }
         assertNull(sc.selectionText())
     }
+
+    /** C-125 (3): the list's Back row returns to the colours and buttons; so does system Back, and a second Back closes. */
+    @Test fun more_then_back_returns_to_the_card_and_system_back_returns_then_closes(): Unit = run { hr, sc ->
+        hr.longPress("Prince")
+        val word = hr.wordOnScreen("Prince")!!
+        val main = cardBounds()
+        button(Copy.selMore).click()
+        listEntry()
+        val list = cardBounds()
+        assertTrue("the list's card is inside the screen: $list", list.top >= 0 && list.bottom <= dev.displayHeight && list.left >= 0 && list.right <= dev.displayWidth)
+        assertFalse("and off the selection: card $list, word $word", Rect.intersects(list, word))
+        val back = card().findObject(By.desc(Copy.back)) ?: error("no Back row in the list")
+        assertTrue("Back shows no text", back.text.isNullOrEmpty())
+        back.click()
+        assertTrue("the list goes", listGone())
+        button(Copy.selCopy); button(Copy.highlightColorName("yellow"))
+        assertEquals("the card is back as it was", main, cardBounds())
+        // System Back: from the list to the card, then the card closes.
+        button(Copy.selMore).click()
+        listEntry()
+        dev.pressBack()
+        assertTrue("Back leaves the list", listGone())
+        button(Copy.selCopy)
+        assertFalse("the selection stays", sc.selectionText().isNullOrEmpty())
+        dev.pressBack()
+        assertTrue("a second Back closes the card", cardGone())
+        hr.next(3_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi == null } }
+        assertNull(sc.selectionText())
+    }
+
+    /** C-125 (2): too narrow for one row (360 dp), the card wraps into two: colours and Underline, then the rest. */
+    @Test fun on_a_narrow_screen_the_card_wraps_into_two_rows() {
+        shell("wm density 480") // 1080 px at 3.0: 360 dp
+        try {
+            run { hr, _ ->
+                hr.longPress("Prince")
+                val b = cardBounds()
+                shot("C125-narrow.png")
+                val dot = button(Copy.highlightColorName("yellow")).visibleBounds
+                val under = button(Copy.selUnderline).visibleBounds
+                val copy = button(Copy.selCopy).visibleBounds
+                assertEquals("Underline with the colours", dot.centerY(), under.centerY())
+                val d0 = inst.targetContext.resources.displayMetrics.density
+                assertTrue("Copy on a second row: dot $dot, copy $copy", copy.centerY() - dot.centerY() >= (40 * d0).toInt())
+                assertTrue("inside the screen: $b", b.left >= 0 && b.right <= dev.displayWidth)
+                val d = inst.targetContext.resources.displayMetrics.density
+                assertTrue("targets at this density: copy $copy, dot $dot", copy.width() >= (40 * d).toInt() - 1 && copy.height() >= (40 * d).toInt() - 1 && dot.width() >= (28 * d).toInt() - 1)
+            }
+        } finally { shell("wm density reset") }
+    }
+
+    private fun shell(cmd: String) = inst.uiAutomation.executeShellCommand(cmd).use { java.io.FileInputStream(it.fileDescriptor).readBytes() }
 
     /** The candidates' on-screen rectangles (the ones on screen), top first. */
     private suspend fun ReaderHarness.words(vararg ws: String): List<Pair<String, Rect>> =
@@ -320,7 +397,7 @@ class SelectionMenuTest {
     /** Scrolled flow, the word scrolled up to just under the top: no room above, so the card goes below it and its handles. */
     @Test fun near_the_top_of_the_screen_the_card_goes_below_the_selection(): Unit = run({ it.copy(flow = Flow.SCROLLED) }) { hr, _ ->
         val w0 = hr.wordOnScreen("Prince")!!
-        val dy = w0.top - (safeTop() + 40)
+        val dy = w0.top - (safeTop() + 20)
         if (dy > 0) {
             val x = dev.displayWidth / 2; val y0 = dev.displayHeight * 3 / 4
             dev.swipe(x, y0, x, y0 - dy, 200) // slow: no fling
@@ -329,7 +406,9 @@ class SelectionMenuTest {
         val w = hr.wordOnScreen("Prince")!!
         hr.longPress("Prince")
         val b = cardBounds()
-        assertTrue("too little room above \"Prince\" (${w.top - safeTop()} px) for the card (${b.height()} px)", w.top - safeTop() < b.height())
+        // the room the card needs above: its height, its 8 dp pointer, a 4 dp gap and the 8 dp margin
+        val need = b.height() + (20 * inst.targetContext.resources.displayMetrics.density).toInt()
+        assertTrue("too little room above \"Prince\" (${w.top - safeTop()} px) for the card ($need px)", w.top - safeTop() < need)
         assertTrue("below the word: card $b, word $w", b.top >= w.bottom + handleHeight() / 2)
         assertTrue("inside the screen", b.bottom <= dev.displayHeight && b.left >= 0 && b.right <= dev.displayWidth)
     }
@@ -353,13 +432,15 @@ class SelectionMenuTest {
             hr.quiet()
             hr.longPress("Prince")
             val b = cardBounds()
-            val f = shot("C124-epub-${t.name.lowercase()}.png")
+            val f = shot("C125-epub-${t.name.lowercase()}.png")
             val bmp = BitmapFactory.decodeFile(f.path)
-            val c = bmp.getPixel(b.left + 6, b.centerY()) // the card's own colour, left of the first button
+            val dp = inst.targetContext.resources.displayMetrics.density
+            val c = bmp.getPixel(b.left + (4 * dp).toInt(), b.centerY()) // the card's own colour, left of the first dot
             bmp.recycle()
-            val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
-            val light = t == ReadingThemeId.LIGHT || t == ReadingThemeId.WARM
-            assertTrue("$t card colour #${Integer.toHexString(c)} (luminance $lum)", if (light) lum > 170 else lum < 90)
+            // C-125 (1): white on Light and Sepia, dark grey #2C2C2E on Dark and Black; never the theme's tint
+            val want = if (t == ReadingThemeId.LIGHT || t == ReadingThemeId.WARM) Color.WHITE else Color.rgb(0x2C, 0x2C, 0x2E)
+            val near = Math.abs(Color.red(c) - Color.red(want)) <= 3 && Math.abs(Color.green(c) - Color.green(want)) <= 3 && Math.abs(Color.blue(c) - Color.blue(want)) <= 3
+            assertTrue("$t card colour #${Integer.toHexString(c)}, want #${Integer.toHexString(want)}", near)
             dev.pressBack(); assertTrue(cardGone())
         }
     }
