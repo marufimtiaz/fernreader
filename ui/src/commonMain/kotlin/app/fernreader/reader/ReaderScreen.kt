@@ -159,7 +159,7 @@ fun ReaderScreen(
                 color = { c.highlightSelection(it) }, underline = c::underlineSelection, copy = c::copySelection,
                 search = c::searchSelection, share = c::shareSelection, app = c::processTextSelection,
             )
-        })
+        }, ready = !s.loading)
         // F-061: the sheet of a tapped highlight (over the page, like the settings sheet).
         s.annotationSheet?.let { sh ->
             if (s.error == null) AnnotationSheetPanel(

@@ -30,15 +30,30 @@ internal fun textAppTarget(key: String): Pair<String, String>? {
 
 /**
  * C-124 (3): the installed system text actions (Translate, Read aloud, dictionaries: activities answering PROCESS_TEXT
- * for plain text; the manifest's <queries> makes them visible), with their icons. Read when a card opens and kept until
- * [invalidate] (the activity resumes: an app may have been installed or removed meanwhile). Main thread.
+ * for plain text; the manifest's <queries> makes them visible), with their icons. Kept until [invalidate] (the activity
+ * resumes: an app may have been installed or removed meanwhile). C-128: [prefetch] reads them ahead on a background
+ * thread (the reader shows a book, or resumes onto one), so the first card after it does not wait for the package manager
+ * (about 50 ms on the emulator); [get] still reads them at once when they are not there yet. Main thread.
  */
 internal class TextApps(private val context: Context) {
     private var cached: List<TextAppAction>? = null
+    private var gen = 0
+    private var reading = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun get(): List<TextAppAction> = cached ?: read().also { cached = it }
 
-    fun invalidate() { cached = null }
+    fun prefetch() {
+        if (cached != null || reading) return
+        reading = true
+        val g = gen
+        Thread({
+            val list = read()
+            main.post { if (g == gen) { reading = false; if (cached == null) cached = list } }
+        }, "text-apps").start()
+    }
+
+    fun invalidate() { cached = null; gen++; reading = false }
 
     private fun read(): List<TextAppAction> {
         val pm = context.packageManager
