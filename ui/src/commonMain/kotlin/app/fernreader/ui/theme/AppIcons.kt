@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SortByAlpha
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -98,6 +99,8 @@ object AppIcons {
     val OpenBook: ImageVector get() = Icons.Filled.FileOpen
     val Play: ImageVector get() = Icons.Filled.PlayArrow
     val RemoveFromCollection: ImageVector get() = Icons.Filled.PlaylistRemove
+    /** C-121: the library's sort and filter button. */
+    val SortFilter: ImageVector get() = Icons.Filled.FilterList
     val SortRecent: ImageVector get() = Icons.Filled.History
     val SortAdded: ImageVector get() = Icons.Filled.DateRange
     val SortTitle: ImageVector get() = Icons.Filled.SortByAlpha

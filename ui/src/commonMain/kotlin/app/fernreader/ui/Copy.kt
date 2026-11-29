@@ -75,6 +75,26 @@ object Copy {
     /** C-077 top bar: content descriptions and tooltips of its icons. */
     const val closeSearch = "Close search"
     const val sortBy = "Sort"
+    /** C-121: the bar's sort and filter button, and its sheet. */
+    const val sortAndFilter = "Sort and filter"
+    const val filter = "Filter"
+    const val formatGroup = "Format"
+    const val progressGroup = "Reading progress"
+    const val marksGroup = "Highlights and bookmarks"
+    const val hasHighlights = "Has highlights"
+    const val bookmarked = "Bookmarked"
+    const val clearFilters = "Clear filters"
+    const val noFilterMatch = "No books match these filters"
+    fun filtersOn(n: Int) = if (n == 1) "1 filter on" else "$n filters on"
+    fun formatName(f: app.fernreader.library.FormatFilter) = when (f) {
+        app.fernreader.library.FormatFilter.EPUB -> "EPUB"
+        app.fernreader.library.FormatFilter.PDF -> "PDF"
+    }
+    fun progressName(p: app.fernreader.library.ProgressFilter) = when (p) {
+        app.fernreader.library.ProgressFilter.NOT_STARTED -> "Not started"
+        app.fernreader.library.ProgressFilter.READING -> "Reading"
+        app.fernreader.library.ProgressFilter.FINISHED -> "Finished"
+    }
     /** The layout icon shows the layout it switches to. */
     const val showAsList = "Show as list"
     const val showAsGrid = "Show as grid"

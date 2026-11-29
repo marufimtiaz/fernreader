@@ -30,8 +30,8 @@ import java.io.File
 
 /**
  * C-077 through the real screen, in a folder view of three test books: the search icon expands the bar into a field
- * that filters, Back collapses it and clears the query; the sort menu (current order checked) changes the order on
- * screen; the layout icon shows the layout it switches to and toggles grid/list; pull-to-refresh starts a manual rescan.
+ * that filters, Back collapses it and clears the query; the sort and filter sheet (C-121; current order checked) changes the
+ * order on screen; the layout icon shows the layout it switches to and toggles grid/list; pull-to-refresh starts a manual rescan.
  */
 @RunWith(AndroidJUnit4::class)
 class LibraryTopBarTest {
@@ -51,6 +51,7 @@ class LibraryTopBarTest {
             graph.db.libraryDao().touchOpened(cherry.id, graph.clock.now()) // "recently read": Cherry first
             graph.settings.put(SettingsStore.LIBRARY_SORT, LibrarySort.RECENT.name)
             graph.settings.put(SettingsStore.LIBRARY_LAYOUT, LibraryLayout.GRID.name)
+            graph.settings.put(SettingsStore.LIBRARY_FILTER, "")
         }
     }
 
@@ -101,14 +102,15 @@ class LibraryTopBarTest {
             obj(By.desc(Copy.closeSearch), "close search").click()
             withTimeout(5_000) { a.library.ui.first { !it.searchOpen && it.query.isEmpty() && it.books.size == 3 } }
 
-            // sort: the menu has the current order checked; choosing Title reorders the screen
+            // sort (C-121: in the sort and filter sheet): the current order is checked; choosing Title reorders the screen
             assertEquals(listOf("Zb Cherry"), screenOrder(all).take(1))
-            obj(By.desc(Copy.sortBy), "sort icon").click()
-            // the menu item is the checked node; its label is a child text node
-            obj(By.checked(true).hasChild(By.text(Copy.sortName(LibrarySort.RECENT))), "current order checked")
+            obj(By.desc(Copy.sortAndFilter), "sort and filter icon").click()
+            val recent = obj(By.text(Copy.sortName(LibrarySort.RECENT)), "current order")
+            assertTrue("current order checked", recent.isChecked || recent.parent?.isChecked == true)
             obj(By.text(Copy.sortName(LibrarySort.TITLE)), "Title").click()
             withTimeout(5_000) { a.library.ui.first { it.sort == LibrarySort.TITLE } }
-            assertTrue(device.wait(Until.gone(By.text(Copy.sortName(LibrarySort.ADDED))), 5_000)) // the menu closed
+            device.pressBack() // the sheet stays open for filters
+            assertTrue(device.wait(Until.gone(By.text(Copy.sortName(LibrarySort.ADDED))), 5_000)) // the sheet closed
             assertEquals(all, screenOrder(all))
             assertEquals(LibrarySort.TITLE.name, graph.settings.get(SettingsStore.LIBRARY_SORT))
 
