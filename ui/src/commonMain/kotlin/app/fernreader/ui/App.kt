@@ -48,6 +48,8 @@ fun App(
     /** Dialogs that may show over any route (backup restore offered from a file manager). */
     overlay: @Composable () -> Unit = {},
     formatDate: (Long) -> String = { it.toString() },
+    /** C-122: the reader's open books (tabs). */
+    tabs: app.fernreader.reader.tabs.TabsUi? = null,
 ) = AppTheme(dark) {
     if (webViewTooOld) {
         Surface(Modifier.fillMaxSize()) {
@@ -68,7 +70,7 @@ fun App(
                 ),
                 probe = probe,
             )
-            Route.Reader -> ReaderScreen(reader, onBack = onBack, onForget = onForget, probe = probe, fonts = fonts, formatDate = formatDate)
+            Route.Reader -> ReaderScreen(reader, onBack = onBack, onForget = onForget, probe = probe, fonts = fonts, formatDate = formatDate, tabs = tabs)
             else -> pages(nav.top)
         }
         overlay()

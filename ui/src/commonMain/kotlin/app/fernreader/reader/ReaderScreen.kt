@@ -54,6 +54,8 @@ import app.fernreader.reader.settings.ReaderSheet
 import app.fernreader.reader.selection.HighlightColorRow
 import app.fernreader.reader.annotations.AnnotationSheetPanel
 import app.fernreader.reader.contents.HighlightsList
+import app.fernreader.reader.tabs.TabSwitcher
+import app.fernreader.reader.tabs.TabsUi
 
 /**
  * Reader chrome drawn over the WebView (which lies underneath, full size). Nothing here reflows the page.
@@ -63,6 +65,7 @@ import app.fernreader.reader.contents.HighlightsList
 fun ReaderScreen(
     c: ReaderController, onBack: () -> Unit, onForget: (SourceRef) -> Unit, probe: EventProbe, fonts: Map<String, FontFamily> = emptyMap(),
     /** Bookmark dates (locale and time zone are the platform's). */ formatDate: (Long) -> String = { it.toString() },
+    /** C-122: the open books (tabs); null: no tabs button. */ tabs: TabsUi? = null,
 ) {
     val s by c.state.collectAsState()
     val settings by c.settings.collectAsState()
@@ -73,6 +76,7 @@ fun ReaderScreen(
     val bookPages by c.bookPagesInUse.collectAsState() // the setting, unless the book has none (fixed-layout, unreadable)
     val preview by c.seekPreview.collectAsState()
     var bookInfo by remember { mutableStateOf(false) }
+    val tabSet = tabs?.state?.collectAsState()?.value
     LaunchedEffect(Unit) { withFrameNanos { }; probe.ev("reader_frame", "") }
     // F-074: the reader's own surfaces (loading screen, bars, panels) follow the reading theme, not the app theme.
     MaterialTheme(colorScheme = ReadingTheme.of(shown.theme, systemDark).colorScheme()) {
@@ -90,6 +94,8 @@ fun ReaderScreen(
                         if (err is ReaderError.Open && err.reason == OpenFailure.NO_ACCESS) s.source?.let { src ->
                             TextButton(onClick = { onForget(src); onBack() }) { Text(Copy.removeFromRecent) }
                         }
+                        // C-122: another open book is one tap away (the top bar is not shown over an error)
+                        if (tabSet != null && tabSet.tabs.size > 1) TextButton(onClick = c::showTabs) { Text(Copy.openBooks) }
                     }
                 }
             }
@@ -101,10 +107,11 @@ fun ReaderScreen(
             back = onBack, search = c::showSearch, bookmark = c::toggleBookmark, contents = c::showToc,
             settings = { c.showSheet() }, seek = c::seek,
             previewSeek = c::previewSeek, cancelSeek = c::cancelSeek, bookInfo = { bookInfo = true },
+            tabs = if (tabs != null) c::showTabs else null,
         )
         // C-119: the bars slide in and out with the system bars.
         BarSlide(s.chromeVisible && s.error == null, fromTop = true, "top", Modifier.align(Alignment.TopStart)) {
-            ReaderTopBar(s.title, s.bookmarked, actions)
+            ReaderTopBar(s.title, s.bookmarked, actions, tabCount = tabSet?.tabs?.size ?: 0)
         }
         if (bookInfo && s.error == null) BookInfoDialog(s.title, s.authors, onDismiss = { bookInfo = false })
         // C-111: the page's own fixed insets, so the marker stays put when the bars show or hide. C-112: no page number on
@@ -169,6 +176,12 @@ fun ReaderScreen(
         }
         // C-083: "Go to page" from the page label in the bottom bar (Book pages).
         if (s.goToPageVisible && s.error == null) GoToPageDialog(c.bookPageRange(), c::goToPage, c::hideGoToPage)
+        // C-122: the tab switcher, over everything on the page.
+        if (s.tabsVisible && tabs != null && tabSet != null) {
+            LaunchedEffect(Unit) { withFrameNanos { }; probe.ev("tabs_shown", "") }
+            TabSwitcher(tabSet, tabs.details, currentFraction = s.fraction.takeIf { s.open && !s.loading && s.error == null },
+                onSwitch = tabs.switchTo, onClose = tabs.close, onCloseAll = tabs.closeAll, onDismiss = c::hideTabs)
+        }
         // F-044: confirmation naming the link's host; Back or a tap outside cancels.
         s.externalLink?.let { l ->
             AlertDialog(

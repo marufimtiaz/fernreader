@@ -231,4 +231,17 @@ class BackupTest {
         assertEquals("AUTHOR", SettingsStore(d.db, d.clock).get(SettingsStore.LIBRARY_SORT))
         assertTrue(d.clock.now() > 0) // no overflow
     }
+
+    @Test fun the_reader_tabs_stay_on_the_device() = runTest {
+        SettingsStore(dbA, clock).put(SettingsStore.READER_TABS, "{\"tabs\":[{\"key\":\"/a.epub\"}]}")
+        SettingsStore(dbA, clock).put(SettingsStore.LIBRARY_SORT, "TITLE")
+        val json = Backup(dbA, clock).export("t")
+        assertTrue(SettingsStore.READER_TABS !in json, json)
+        // and a file that holds them anyway (another app version) never restores another device's tabs
+        val withTabs = json.replace("\"settings\":[", "\"settings\":[{\"id\":\"t1\",\"key\":\"reader.tabs\",\"json\":\"\\\"x\\\"\",\"updatedAt\":1,\"deleted\":false},")
+        val d = Device()
+        d.backup().restore(withTabs)
+        assertNull(SettingsStore(d.db, d.clock).get(SettingsStore.READER_TABS))
+        assertEquals("TITLE", SettingsStore(d.db, d.clock).get(SettingsStore.LIBRARY_SORT))
+    }
 }

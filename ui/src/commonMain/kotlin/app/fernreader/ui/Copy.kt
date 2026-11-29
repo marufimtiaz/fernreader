@@ -399,6 +399,14 @@ object Copy {
         total == 1 -> "1 result"
         else -> "$total results"
     }
+    // C-122: tabs (open books)
+    /** The top bar's tabs button: content description and tooltip, with the number of open books. */
+    fun tabsButton(n: Int) = if (n == 1) "1 open book" else "$n open books"
+    const val openBooks = "Open books"
+    const val closeAllTabs = "Close all"
+    const val currentTab = "Reading now"
+    fun closeTab(title: String) = "Close $title"
+    fun tabProgress(fraction: Double) = "${(fraction.coerceIn(0.0, 1.0) * 100).roundToInt()}% read"
     const val contents = "Contents"
     /** C-086: the contents list's fold icon of an entry with sub-entries (content description and tooltip). */
     const val showSubentries = "Show sub-entries"

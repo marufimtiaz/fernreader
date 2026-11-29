@@ -835,6 +835,29 @@ class ReaderControllerTest {
         assertEquals(1, c.searcher.state.value.results.size)
     }
 
+    /** C-122: the switcher shows over the page (nothing turns it), Back closes it first; opening another book closes it. */
+    @Test fun c122_the_tab_switcher_closes_on_back_and_on_a_switch_and_the_book_id_is_known() = runTest(dispatcher) {
+        val c = controller()
+        c.open(ref); advanceUntilIdle()
+        assertNull(c.state.value.bookId)
+        reader.events.emit(opened()); advanceUntilIdle()
+        assertEquals(library.knownBookId(ref), c.state.value.bookId)
+        c.toggleChrome()
+        c.showTabs()
+        assertTrue(c.state.value.tabsVisible)
+        assertFalse(c.state.value.chromeVisible)
+        assertFalse(c.edgeSwipeAllowed())
+        c.showSearch()
+        assertTrue(c.backInside()) // the switcher first: it covers everything
+        assertFalse(c.state.value.tabsVisible)
+        assertTrue(c.state.value.searchVisible)
+        c.showTabs()
+        c.open(SourceRef.File("/books/b.epub")); advanceUntilIdle() // a switch
+        assertFalse(c.state.value.tabsVisible)
+        assertFalse(c.state.value.searchVisible)
+        assertNull(c.state.value.bookId) // until the other book's `opened`
+    }
+
     @Test fun back_closes_the_search_panel_first() = runTest(dispatcher) {
         val c = controller()
         c.open(ref); advanceUntilIdle(); reader.events.emit(opened()); advanceUntilIdle()

@@ -85,6 +85,37 @@ class BookOpenerPdfTest {
         assertNotNull(o.pdfBook(second.sessionId))
     }
 
+    /** C-122: switching tabs between an EPUB and a PDF reuses the EPUB's warm session; another EPUB still closes it. */
+    @Test fun the_warm_epub_stays_warm_while_a_pdf_is_open() = runBlocking {
+        fun epub(id: String) = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { z ->
+                fun put(name: String, data: String) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(data.toByteArray()); z.closeEntry() }
+                put("mimetype", "application/epub+zip")
+                put("META-INF/container.xml", """<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="p.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+                put("p.opf", """<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">$id</dc:identifier><dc:title>$id</dc:title></metadata><manifest><item id="c0" href="c0.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c0"/></spine></package>""")
+                put("c0.xhtml", """<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>x</p></body></html>""")
+            }
+        }.toByteArray()
+        val files = mapOf("/a.epub" to epub("a"), "/b.epub" to epub("b"), "/p.pdf" to pdfBytes)
+        val sources = object : app.fernreader.reader.Sources {
+            override fun open(ref: SourceRef) = files.getValue(ref.key).let { OpenedSource(ByteArraySource(it), it.size.toLong()) }
+            override fun stamp(ref: SourceRef) = "1"
+        }
+        val o = BookOpener(sources, BookContentServer(), Dispatchers.Unconfined, warn = {}, pdf = PdfOpener { PdfOpenResult.Ok(FakeDoc(4, PdfMetadata())) })
+        val a = (o.open(SourceRef.File("/a.epub")) as OpenResult.Ok).sessionId
+        o.close(a)
+        val p = (o.open(SourceRef.File("/p.pdf")) as OpenResult.Ok).sessionId
+        o.close(p)
+        assertEquals("back to the EPUB from the PDF: its warm session", a, (o.open(SourceRef.File("/a.epub")) as OpenResult.Ok).sessionId)
+        // opened straight from the EPUB (no close first, as a switch does), too
+        assertNotNull(o.open(SourceRef.File("/p.pdf")) as? OpenResult.Ok)
+        assertEquals(a, (o.open(SourceRef.File("/a.epub")) as OpenResult.Ok).sessionId)
+        o.close(a)
+        val b = (o.open(SourceRef.File("/b.epub")) as OpenResult.Ok).sessionId
+        o.close(b)
+        assertTrue("another EPUB closed the warm one", (o.open(SourceRef.File("/a.epub")) as OpenResult.Ok).sessionId != a)
+    }
+
     @Test fun a_locked_damaged_or_unreadable_pdf_is_a_reason() = runBlocking {
         assertEquals(OpenResult.Failed(OpenFailure.PDF_PASSWORD), opener(pdfBytes, { PdfOpenResult.PasswordRequired }).open(ref))
         assertEquals(OpenResult.Failed(OpenFailure.DAMAGED), opener(pdfBytes, { PdfOpenResult.Damaged("x") }).open(ref))

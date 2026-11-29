@@ -30,6 +30,7 @@ import app.fernreader.library.CoverExtractor
 import app.fernreader.library.CoverQueue
 import app.fernreader.library.StorageAccess
 import app.fernreader.settings.AppPrefs
+import app.fernreader.reader.tabs.ReaderTabs
 import app.fernreader.settings.AppThemeCache
 import android.os.Environment
 import app.fernreader.core.data.androidDatabaseBuilder
@@ -99,6 +100,11 @@ class AppGraph(app: Application) {
     /** Created on IO when first awaited: PositionWriter.create seeds the clock from the stored positions. */
     val positions: Deferred<PositionWriter> = io.async(start = CoroutineStart.LAZY) { PositionWriter.create(db, clock, io) }
     val settings = SettingsStore(db, clock)
+    /**
+     * C-122: the reader's open books (tabs), process-wide so they outlive the activity; on the main thread (the store's
+     * reads and writes are Room's suspend calls, off it). Read after the first frame ([ReaderTabs.load]).
+     */
+    val tabs: ReaderTabs by lazy { ReaderTabs(settings, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) }
     val searchHistory = SearchHistoryStore(db, clock)
     val bookmarks = BookmarkStore(db, clock)
     val annotations = AnnotationStore(db, clock)
