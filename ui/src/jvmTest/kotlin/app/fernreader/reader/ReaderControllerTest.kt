@@ -170,6 +170,18 @@ class ReaderControllerTest {
             restores += id to note
             return gone.remove(id)?.copy(note = note?.takeIf { it.isNotBlank() }, updatedAt = 2L)?.also { all.value = all.value + it }
         }
+        /** C-127: merges as (kept id, removed ids). */
+        val merges = mutableListOf<Pair<String, List<String>>>()
+        override suspend fun merge(keepId: String, removeIds: List<String>, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?): Annotation? {
+            val cur = all.value
+            val keep = cur.firstOrNull { it.id == keepId } ?: return null
+            if (removeIds.any { id -> cur.none { it.id == id } }) return null
+            merges += keepId to removeIds
+            for (id in removeIds) gone[id] = cur.first { it.id == id }
+            val m = keep.copy(cfi = cfi, spineIndex = spineIndex, text = text, chapter = chapter, color = color, note = note?.takeIf { it.isNotBlank() }, updatedAt = 3L)
+            all.value = cur.filter { it.id !in removeIds }.map { if (it.id == keepId) m else it }
+            return m
+        }
     }
     private val annotationPort = FakeAnnotations()
     private class FakeTextActions : TextActions {
@@ -1430,6 +1442,89 @@ class ReaderControllerTest {
         c.highlightSelection(); advanceUntilIdle()
         assertEquals(1, reader.sent.count { it is ToWeb.AddAnnotation })
         assertEquals(1, c.state.value.annotations.size)
+    }
+
+    // ---- C-127 (2): overlapping highlights and underlines ----
+
+    /** Chars [a, b) of the paragraph the test selections are in (section 2 here, spine 2 in the original). */
+    private fun para(a: Int, b: Int) = "epubcfi(/6/4!/4/2,/1:$a,/1:$b)"
+
+    @Test fun a_highlight_across_an_existing_one_becomes_one_in_the_new_colour_with_the_pages_text() = runTest(dispatcher) {
+        val c = controller(map = markedMap); openedAt(c, cfi = "v:$rangeCfi"); painted(c)
+        val a = stored(para(0, 6), 2, color = "yellow", note = "mine", text = "The qu")
+        advanceUntilIdle()
+        reader.events.emit(selection(cfi = "v:${para(4, 10)}", index = 12)); advanceUntilIdle(); reader.sent.clear()
+        c.highlightSelection("green"); runCurrent()
+        val ask = reader.sent.filterIsInstance<ToWeb.RangeText>().single()
+        assertEquals("v:${para(0, 10)}", ask.cfi, "the union, asked as a virtual CFI")
+        reader.events.emit(FromWeb.RangeText(sessionId = "s-1", id = ask.id, text = " The quick\n brown ")); advanceUntilIdle()
+        val m = annotationPort.all.value.single()
+        assertEquals(a.id, m.id, "the earliest keeps its id")
+        assertEquals(para(0, 10), m.cfi, "stored as the original CFI")
+        assertEquals("green", m.color)
+        assertEquals("The quick brown", m.text, "the page's text of the union, as a highlight's text is stored")
+        assertEquals("mine", m.note)
+        assertEquals(1, annotationPort.adds, "nothing added beyond the stored one")
+        assertEquals(listOf(a.id to emptyList<String>()), annotationPort.merges)
+        assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = a.id, cfi = "v:${para(0, 10)}", color = "green", style = "highlight"), reader.sent.last { it is ToWeb.AddAnnotation })
+        assertEquals(1, reader.sent.count { it is ToWeb.AddAnnotation }, "redrawn once")
+        assertEquals(1, c.state.value.annotations.size, "one entry in the Highlights tab")
+    }
+
+    @Test fun a_highlight_covering_two_joins_them_and_the_page_drops_the_removed_one_at_once() = runTest(dispatcher) {
+        val c = controller(); openedAt(c); painted(c)
+        val a = stored(para(0, 4), 2, note = "one", text = "The ")
+        val b = stored(para(12, 20), 2, note = "two", text = "own fox ")
+        advanceUntilIdle()
+        reader.events.emit(selection(cfi = para(2, 14))); advanceUntilIdle(); reader.sent.clear()
+        c.highlightSelection("blue"); runCurrent()
+        val ask = reader.sent.filterIsInstance<ToWeb.RangeText>().single()
+        reader.events.emit(FromWeb.RangeText(sessionId = "s-1", id = ask.id, text = "The quick brown fox ")); advanceUntilIdle()
+        val m = annotationPort.all.value.single()
+        assertEquals(a.id, m.id)
+        assertEquals(para(0, 20), m.cfi)
+        assertEquals("one\n\ntwo", m.note, "notes joined in book order")
+        assertEquals(listOf(a.id to listOf(b.id)), annotationPort.merges)
+        assertTrue(ToWeb.RemoveAnnotation(sessionId = "s-1", id = b.id) in reader.sent, "the removed one is erased")
+        assertEquals(1, reader.sent.count { it is ToWeb.RemoveAnnotation }, "once")
+        assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = a.id, cfi = para(0, 20), color = "blue", style = "highlight"), reader.sent.last { it is ToWeb.AddAnnotation })
+        assertEquals(listOf(m), c.state.value.annotations)
+    }
+
+    @Test fun without_an_answer_from_the_page_the_texts_are_stitched() = runTest(dispatcher) {
+        val c = controller(); openedAt(c); painted(c)
+        stored(para(0, 9), 2, text = "The quick")
+        advanceUntilIdle()
+        reader.events.emit(selection(text = "quick brown", cfi = para(4, 15))); advanceUntilIdle()
+        c.highlightSelection(); advanceUntilIdle() // the request times out
+        assertEquals("The quick brown", annotationPort.all.value.single().text)
+    }
+
+    @Test fun an_underline_over_a_highlight_keeps_both() = runTest(dispatcher) {
+        val c = controller(); openedAt(c); painted(c)
+        val h = stored(para(0, 10), 2, style = "highlight")
+        advanceUntilIdle()
+        reader.events.emit(selection(cfi = para(4, 14))); advanceUntilIdle(); reader.sent.clear()
+        c.underlineSelection(); advanceUntilIdle()
+        assertEquals(listOf("highlight", "underline"), annotationPort.all.value.map { it.style })
+        assertEquals(h, annotationPort.all.value.first())
+        assertTrue(reader.sent.none { it is ToWeb.RangeText || it is ToWeb.RemoveAnnotation })
+        assertEquals(emptyList(), annotationPort.merges)
+    }
+
+    @Test fun a_selection_inside_one_only_recolours_it_and_touching_ranges_stay_apart() = runTest(dispatcher) {
+        val c = controller(); openedAt(c); painted(c)
+        val a = stored(para(0, 10), 2)
+        advanceUntilIdle()
+        reader.events.emit(selection(cfi = para(2, 6))); advanceUntilIdle(); reader.sent.clear()
+        c.highlightSelection("pink"); advanceUntilIdle()
+        assertEquals(listOf(Triple<String, String?, String?>(a.id, "pink", null)), annotationPort.updates)
+        assertEquals(listOf(a.copy(color = "pink")), annotationPort.all.value)
+        assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = a.id, cfi = a.cfi, color = "pink", style = "highlight"), reader.sent.single { it is ToWeb.AddAnnotation })
+        reader.events.emit(selection(cfi = para(10, 14))); advanceUntilIdle()
+        c.highlightSelection(); advanceUntilIdle()
+        assertEquals(2, annotationPort.all.value.size, "touching end to start: a new one")
+        assertEquals(emptyList(), annotationPort.merges)
     }
 
     @Test fun tapping_a_highlight_opens_its_sheet_without_toggling_the_controls() = runTest(dispatcher) {

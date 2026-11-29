@@ -69,6 +69,11 @@ import kotlinx.serialization.json.Json
     /** C-083: where these virtual CFIs start in their sections' text; answered by [FromWeb.TextOffsets] with [id]. */
     @Serializable @SerialName("textOffsets") data class TextOffsets(val v: Int = 1, val sessionId: String, val id: Int, val cfis: List<String>) : ToWeb
     /**
+     * C-127: the text of the virtual range CFI [cfi] (`Range.toString()` of the resolved range in its section; for a PDF
+     * the pages' text over the range); answered by [FromWeb.RangeText] with [id].
+     */
+    @Serializable @SerialName("rangeText") data class RangeText(val v: Int = 1, val sessionId: String, val id: Int, val cfi: String) : ToWeb
+    /**
      * C-108 (c): count the screen pages of layout generation [gen] (announced by [FromWeb.CountReady]; the web side ignores
      * an older one), or with [run] false stop counting (screen pages are no longer shown).
      */
@@ -165,6 +170,8 @@ import kotlinx.serialization.json.Json
     @Serializable @SerialName("annotationTapped") data class AnnotationTapped(val v: Int = 1, val sessionId: String, val id: String) : FromWeb
     /** C-083: answer to [ToWeb.TextOffsets]: [section, offset] per CFI in order (virtual), [-1, -1] when one did not resolve. */
     @Serializable @SerialName("textOffsets") data class TextOffsets(val v: Int = 1, val sessionId: String, val id: Int, val offsets: List<List<Int>>) : FromWeb
+    /** C-127: answer to [ToWeb.RangeText]: the range's text, null when it did not resolve. */
+    @Serializable @SerialName("rangeText") data class RangeText(val v: Int = 1, val sessionId: String, val id: Int, val text: String? = null) : FromWeb
     /**
      * F-060: the text selection settled: [text] exactly the document's Selection.toString(), [cfi] its virtual range CFI,
      * [sectionIndex] its (virtual) section. Cleared: [cfi] null, [text] empty, [sectionIndex] -1.

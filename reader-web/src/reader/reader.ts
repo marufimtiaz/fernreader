@@ -378,6 +378,21 @@ export class Reader {
         sel.removeAllRanges(); sel.addRange(hit.range)
         return true
       },
+      /**
+       * C-127: selects from the first on-screen whole word [from] to the end of the first on-screen [to] after it (same
+       * section), as a handle drag would; false if either is not there.
+       */
+      selectSpan: (from: string, to: string) => {
+        const a = this.findWord(from)
+        const b = this.findWord(to)
+        if (!a || !b || a.index !== b.index) return false
+        const r = a.range.cloneRange()
+        r.setEnd(b.range.endContainer, b.range.endOffset)
+        if (r.collapsed) return false
+        const sel = r.startContainer.ownerDocument!.getSelection()!
+        sel.removeAllRanges(); sel.addRange(r)
+        return true
+      },
       /** M8: text of the range [cfi] (the reader's own, virtual coordinates) in its loaded section, or null. */
       cfiText: (cfi: string) => this.cfiRange(cfi)?.toString() ?? null,
       /** M8: selects the range [cfi] in its loaded section (as a long-press would); false if it is not loaded. */
@@ -453,6 +468,7 @@ export class Reader {
         case 'clearSelection': this.clearSelection(); break
         case 'goToOffset': this.enqueue({ kind: 'offset', index: m.sectionIndex, offset: m.offset }); break
         case 'textOffsets': void this.textOffsets(m.sessionId, m.id, m.cfis); break
+        case 'rangeText': void this.rangeText(m.sessionId, m.id, m.cfi); break
         case 'countPages': this.countPages(m.sessionId, m.gen, m.run); break
       }
     })
@@ -691,6 +707,26 @@ export class Reader {
       offsets.push([-1, -1])
     }
     if (this.sessionId === sessionId && this.book === book) this.bridge.send({ v: 1, type: 'textOffsets', sessionId, id, offsets })
+  }
+
+  /**
+   * C-127: the text of a range CFI (a merged highlight's quote): Range.toString() in its section's loaded document or a
+   * parsed copy, null when it does not resolve. Answered once; dropped if the book changed.
+   */
+  private async rangeText(sessionId: string, id: number, cfi: string) {
+    if (this.sessionId !== sessionId || !this.book) return
+    const book = this.book
+    let text: string | null = null
+    try {
+      const t = book.resolveCFI(cfi)
+      if (t && t.index >= 0) {
+        const loaded = this.view?.renderer?.getContents?.().find((c: any) => c.index === t.index)?.doc as Document | undefined
+        const doc: Document | null = loaded ?? (await book.sections?.[t.index]?.createDocument?.()) ?? null
+        const r = doc ? t.anchor(doc) : null
+        if (r && typeof r === 'object' && 'startContainer' in r) text = (r as Range).toString()
+      }
+    } catch (e) { console.warn('range text not resolved', e) }
+    if (this.sessionId === sessionId && this.book === book) this.bridge.send({ v: 1, type: 'rangeText', sessionId, id, text })
   }
 
   private drawSearch(view: any) {

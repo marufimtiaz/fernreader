@@ -7,7 +7,7 @@ import type { ToWeb } from '../src/bridge/protocol'
 const fixture = (n: string) => readFileSync(resolve(__dirname, `../../bridge/fixtures/${n}.json`), 'utf8').trim()
 
 describe('protocol v1', () => {
-  it.each(['open', 'openChapterTexts', 'openContinued', 'close', 'next', 'prev', 'goTo', 'goToSeek', 'setSettings', 'goToFraction', 'goToFractionSeek', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'countPages'])('dispatches %s to handlers unchanged', name => {
+  it.each(['open', 'openChapterTexts', 'openContinued', 'close', 'next', 'prev', 'goTo', 'goToSeek', 'setSettings', 'goToFraction', 'goToFractionSeek', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'rangeText', 'countPages'])('dispatches %s to handlers unchanged', name => {
     const seen: ToWeb[] = []
     const b = new Bridge(vi.fn())
     b.onMessage(m => seen.push(m))
@@ -49,6 +49,13 @@ describe('protocol v1', () => {
   })
   it('the textOffsets answer fixture is well-formed', () => {
     const m = JSON.parse(fixture('textOffsetsAnswer')); expect(m.type).toBe('textOffsets'); expect(m.offsets).toEqual([[1, 10], [-1, -1]])
+  })
+  it('C-127: the rangeText answer fixture is well-formed', () => {
+    const m = JSON.parse(fixture('rangeTextAnswer')); expect(m.type).toBe('rangeText'); expect(m.id).toBe(3); expect(m.text).toBe('quick brown fox')
+  })
+  it.each(['{"v":1,"type":"rangeText","sessionId":"s","id":1}', '{"v":1,"type":"rangeText","sessionId":"s","id":"1","cfi":"c"}', '{"v":1,"type":"rangeText","id":1,"cfi":"c"}'])('C-127: drops malformed rangeText %#', json => {
+    const h = vi.fn(); const b = new Bridge(vi.fn()); b.onMessage(h)
+    b.receive(json); expect(h).not.toHaveBeenCalled()
   })
   it('the cleared selection fixture is a selection without a CFI', () => {
     const m = JSON.parse(fixture('selectionCleared')); expect(m.type).toBe('selection'); expect(m.cfi).toBeNull(); expect(m.text).toBe('')

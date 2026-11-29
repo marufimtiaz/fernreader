@@ -200,14 +200,6 @@ fun placeSelectionCard(
     return CardPlacement(x, y, above, px)
 }
 
-/**
- * C-125 (2): the colours, Underline, Copy, Search, Share and More in one row when [maxWidth] holds it, else in two rows
- * (colours and Underline; the rest). [dots] dot slots at [dotStep] apart, each [slot] wide (neighbouring slots overlap),
- * then [buttons] icon buttons [slot] wide.
- */
-fun cardFitsOneRow(maxWidth: Int, dots: Int, dotStep: Int, buttons: Int, slot: Int): Boolean =
-    slot + (dots - 1) * dotStep + buttons * slot <= maxWidth
-
 /** What the card's buttons do (each one ends the selection and closes the card). */
 class SelectionCardActions(
     val color: (String) -> Unit,
@@ -373,8 +365,8 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
 }
 
 /**
- * C-125 (2): the six colour dots, Underline, a thin divider, then Copy, Search, Share and More (icons only), in one row
- * 44 dp high, or in two rows (colours and Underline; the rest) when the screen is too narrow for one.
+ * C-127 (1): always two rows, each 44 dp high: the six colour dots and Underline; then Copy, Search, Share and More (icons
+ * only, More only with a text action installed) spread evenly under the first row.
  */
 @Composable
 private fun CardButtons(lastColor: String, showMore: Boolean, colors: SelectionCardColors, actions: SelectionCardActions, onMore: () -> Unit) {
@@ -386,31 +378,31 @@ private fun CardButtons(lastColor: String, showMore: Boolean, colors: SelectionC
             CardIcon(Icons.Filled.Search, Copy.selSearch, colors, actions.search)
             CardIcon(Icons.Filled.Share, Copy.selShare, colors, actions.share)
             if (showMore) CardIcon(Icons.Filled.MoreHoriz, Copy.selMore, colors, onMore)
-            Canvas(Modifier.layoutId("divider").size(1.dp, 20.dp)) { drawRect(colors.content.copy(alpha = 0.16f)) }
         },
         modifier = Modifier.padding(vertical = PadV),
-    ) { ms, c ->
-        val slot = Slot.roundToPx(); val rowH = RowH.roundToPx(); val step = DotStep.roundToPx()
+    ) { ms, _ ->
+        val slot = Slot.roundToPx(); val rowH = RowH.roundToPx()
         val dots = ms.first { it.layoutId == "dots" }.measure(Constraints())
-        val divider = ms.first { it.layoutId == "divider" }.measure(Constraints())
         val buttons = ms.filter { it.layoutId == null }.map { it.measure(Constraints.fixed(slot, rowH)) }
-        if (cardFitsOneRow(c.maxWidth, HighlightColors.ALL.size, step, buttons.size, slot)) {
-            layout(dots.width + buttons.size * slot, rowH) {
-                dots.place(0, 0)
-                buttons.forEachIndexed { i, p -> p.place(dots.width + i * slot, 0) }
-                divider.place(dots.width + slot - divider.width / 2, (rowH - divider.height) / 2) // between Underline and Copy
-            }
-        } else {
-            val w = dots.width + slot
-            val rest = buttons.drop(1)
-            val gap = ((w - rest.size * slot) / (rest.size + 1)).coerceAtLeast(0)
-            layout(w, 2 * rowH) {
-                dots.place(0, 0)
-                buttons[0].place(dots.width, 0)
-                rest.forEachIndexed { i, p -> p.place(gap + i * (slot + gap), rowH) }
-            }
+        val w = dots.width + slot
+        val rest = buttons.drop(1)
+        val xs = spreadEvenly(w, slot, rest.size)
+        layout(w, 2 * rowH) {
+            dots.place(0, 0)
+            buttons[0].place(dots.width, 0)
+            rest.forEachIndexed { i, p -> p.place(xs[i], rowH) }
         }
     }
+}
+
+/**
+ * C-127 (1): the left edges of [n] slots [slot] wide spread evenly across [width]: equal space before, between and after
+ * them (none when they do not fit, then packed from the left).
+ */
+fun spreadEvenly(width: Int, slot: Int, n: Int): List<Int> {
+    if (n <= 0) return emptyList()
+    val free = (width - n * slot).coerceAtLeast(0)
+    return List(n) { i -> (free * (i + 1)) / (n + 1) + i * slot }
 }
 
 /**
