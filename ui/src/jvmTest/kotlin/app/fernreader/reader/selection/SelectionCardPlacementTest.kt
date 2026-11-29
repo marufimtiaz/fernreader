@@ -121,15 +121,17 @@ class SelectionCardPlacementTest {
         assertEquals(11, p.x)
     }
 
-    /** C-125 (2): one row on a 393 dp phone (1080 px at 2.75) and the 411 dp emulator; two rows on a 360 dp phone. */
-    @Test fun the_buttons_fit_one_row_on_common_phones_and_wrap_on_narrow_ones() {
-        fun fits(widthPx: Int, density: Float, buttons: Int = 5): Boolean {
-            fun px(dp: Int) = Math.round(dp * density)
-            return cardFitsOneRow(widthPx - 2 * px(4), 6, px(28), buttons, px(40))
-        }
-        assertTrue(fits(1080, 2.75f), "393 dp")
-        assertTrue(fits(1080, 2.625f), "411 dp")
-        assertFalse(fits(1080, 3f), "360 dp")
-        assertTrue(fits(1080, 3f, buttons = 4), "360 dp without More")
+    /** C-127 (1): Copy, Search, Share and More spread evenly under the first row (equal gaps, inside it). */
+    @Test fun the_second_row_spreads_its_buttons_evenly() {
+        val w = 40 + 5 * 28 + 40 // dots and Underline, in dp
+        val xs = spreadEvenly(w, 40, 4)
+        assertEquals(4, xs.size)
+        val gaps = listOf(xs[0]) + xs.zipWithNext { a, b -> b - a - 40 } + listOf(w - xs[3] - 40)
+        assertTrue(gaps.max() - gaps.min() <= 1, "gaps $gaps")
+        assertEquals(listOf(12, 64, 116, 168), xs)
+        val three = spreadEvenly(w, 40, 3) // no More
+        assertEquals(listOf(25, 90, 155), three)
+        assertEquals(listOf(0, 40), spreadEvenly(60, 40, 2), "too narrow: packed from the left")
+        assertEquals(emptyList(), spreadEvenly(w, 40, 0))
     }
 }
