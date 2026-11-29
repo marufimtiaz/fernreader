@@ -39,13 +39,15 @@ export type ToWeb =
   | { v: 1; type: 'goToOffset'; sectionIndex: number; offset: number }
   /** C-083: where these CFIs are in their sections' text (the lists' book pages); answered by `textOffsets` with [id]. */
   | { v: 1; type: 'textOffsets'; sessionId: string; id: number; cfis: string[] }
+  /** C-127: the text of the range CFI [cfi] (Range.toString() in its section); answered by `rangeText` with [id]. */
+  | { v: 1; type: 'rangeText'; sessionId: string; id: number; cfi: string }
   /**
    * C-108 (c): count the screen pages of layout generation [gen] (announced by `countReady`; an older one is ignored), or
    * with [run] false stop counting (the app no longer shows them).
    */
   | { v: 1; type: 'countPages'; sessionId: string; gen: number; run: boolean }
 
-export const TO_WEB_TYPES: ReadonlyArray<ToWeb['type']> = ['ping', 'open', 'close', 'next', 'prev', 'goTo', 'setSettings', 'goToFraction', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'countPages']
+export const TO_WEB_TYPES: ReadonlyArray<ToWeb['type']> = ['ping', 'open', 'close', 'next', 'prev', 'goTo', 'setSettings', 'goToFraction', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'rangeText', 'countPages']
 
 export type FromWeb =
   | { v: 1; type: 'ready'; engine: string }
@@ -92,3 +94,5 @@ export type FromWeb =
   | { v: 1; type: 'annotationTapped'; sessionId: string; id: string }
   /** C-083: answer to `textOffsets`: [section, offset] per CFI, in order; [-1, -1] for one that does not resolve. */
   | { v: 1; type: 'textOffsets'; sessionId: string; id: number; offsets: [number, number][] }
+  /** C-127: answer to `rangeText`: the range's text, null when it does not resolve. */
+  | { v: 1; type: 'rangeText'; sessionId: string; id: number; text: string | null }

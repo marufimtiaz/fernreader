@@ -137,6 +137,7 @@ class PdfReaderEngine(
                 is ToWeb.TextOffsets -> if (m.sessionId == sessionId) {
                     _events.emit(FromWeb.TextOffsets(sessionId = m.sessionId, id = m.id, offsets = m.cfis.map { c -> PdfLocator.parse(c)?.let { listOf(it.page, 0) } ?: listOf(-1, -1) }))
                 }
+                is ToWeb.RangeText -> if (m.sessionId == sessionId) rangeText(m)
                 is ToWeb.Ping -> _events.emit(FromWeb.Pong(id = m.id))
                 // C-118 (6): the user's marks and the selection
                 is ToWeb.SetAnnotations -> if (m.sessionId == sessionId) view.marks.setAll(m.items)
@@ -238,6 +239,21 @@ class PdfReaderEngine(
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("EPR", "pdf: hit rects failed: $e"); emptyList() }
             if (sessionId != sid) return@launch
             if (rects.isEmpty()) { view.goToPage(page); notFound(sid) } else view.showHit(page, rects)
+        }
+    }
+
+    /** C-127: a range's text as a selection's is read (each page's part, joined by a line break); null if it does not parse. */
+    private fun rangeText(m: ToWeb.RangeText) {
+        val sid = m.sessionId
+        val range = PdfLocator.parse(m.cfi) as? PdfLocator.Range
+        val doc = books.pdfBook(sid)?.document
+        if (range == null || doc == null) { _events.emit(FromWeb.RangeText(sessionId = sid, id = m.id, text = null)); return }
+        scope.launch {
+            val text = try {
+                val pages = (range.page..range.endPage).associateWith { doc.text(it) }
+                app.fernreader.core.pdf.PdfSelection.textOf(range) { pages[it].orEmpty() }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("EPR", "pdf: range text failed: $e"); null }
+            if (sessionId == sid) _events.emit(FromWeb.RangeText(sessionId = sid, id = m.id, text = text))
         }
     }
 

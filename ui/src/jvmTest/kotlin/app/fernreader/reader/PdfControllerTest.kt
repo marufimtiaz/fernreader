@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -228,6 +229,47 @@ class PdfControllerTest {
         // A tap on the mark in the view opens the sheet.
         pdf.events.emit(FromWeb.AnnotationTapped(sessionId = SID, id = a.id)); advanceUntilIdle()
         assertEquals(a.id, c.state.value.annotationSheet?.id)
+    }
+
+    /**
+     * C-127 (2) for PDFs, with the real store: in Scroll mode a highlight over a cross-page one joins it into one across the
+     * break (the PDF view reads the union's text); in single-page mode the union stays on the page; an underline is its own
+     * layer.
+     */
+    @Test fun pdf_highlights_join_across_a_page_break_only_in_scroll_mode() = runTest(dispatcher) {
+        val store = app.fernreader.core.data.AnnotationStore(db, clock)
+        val c = ReaderController(
+            web, opener, library, CompletableDeferred(PositionWriter.create(db, clock, appScope)), scope, WebTexts("missing"),
+            closeScope = appScope, settingsStore = MemSettings(), search = search, pdfReader = pdf, annotations = store,
+        )
+        c.open(ref); advanceUntilIdle(); pdf.events.emit(opened()); advanceUntilIdle()
+        pdf.events.emit(relocate(3)); pdf.events.emit(FromWeb.Painted(sessionId = SID)); advanceUntilIdle()
+        val bookId = library.knownBookId(ref)!!
+        suspend fun select(cfi: String, page: Int) { pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "t", cfi = cfi, sectionIndex = page)); advanceUntilIdle() }
+        suspend fun answer(text: String) {
+            runCurrent()
+            val ask = pdf.sent.filterIsInstance<ToWeb.RangeText>().last()
+            pdf.events.emit(FromWeb.RangeText(sessionId = SID, id = ask.id, text = text)); advanceUntilIdle()
+        }
+        c.updateSettings { it.copy(flow = app.fernreader.core.data.Flow.SCROLLED) }; advanceUntilIdle()
+        select("pdf:p=3;c=500-4:12", 3); c.highlightSelection(); advanceUntilIdle()
+        val first = store.annotations(bookId).first().single()
+        select("pdf:p=4;c=5-40", 4); c.highlightSelection("green"); answer("end of four\nstart of five and more")
+        val merged = store.annotations(bookId).first().single()
+        assertEquals(first.id, merged.id)
+        assertEquals("pdf:p=3;c=500-4:40", merged.cfi)
+        assertEquals("end of four start of five and more", merged.text)
+        assertEquals("green", merged.color)
+        assertEquals("pdf:p=3;c=500-4:40", pdf.sent.filterIsInstance<ToWeb.AddAnnotation>().last().cfi, "redrawn in the PDF view")
+        // Single-page mode: overlapping the cross-page one on page 5 does not join it; one on the page itself does.
+        c.updateSettings { it.copy(flow = app.fernreader.core.data.Flow.PAGED) }; advanceUntilIdle()
+        select("pdf:p=4;c=60-80", 4); c.highlightSelection(); advanceUntilIdle()
+        select("pdf:p=4;c=30-70", 4); c.highlightSelection(); answer("page five text")
+        val list = store.annotations(bookId).first()
+        assertEquals(listOf("pdf:p=3;c=500-4:40", "pdf:p=4;c=30-80"), list.map { it.cfi })
+        // An underline over the merged highlight: both stay.
+        select("pdf:p=4;c=0-10", 4); c.underlineSelection(); advanceUntilIdle()
+        assertEquals(listOf("highlight", "highlight", "underline"), store.annotations(bookId).first().map { it.style }.sorted())
     }
 
     companion object {

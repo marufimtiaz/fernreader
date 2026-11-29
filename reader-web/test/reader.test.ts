@@ -1103,6 +1103,26 @@ describe('book pages (C-083)', () => {
     send({ v: 1, type: 'textOffsets', sessionId: 'other', id: 5, cfis: ['10'] }); await settle()
     expect(sent).toEqual([])
   })
+
+  it('C-127: rangeText answers the range\'s text, null when it does not resolve', async () => {
+    h.epubInit.mockImplementation(async () => ({
+      ...book(),
+      resolveCFI: (cfi: string) => cfi === 'bad' ? null : {
+        index: 2,
+        anchor: (d: Document) => { const [a, b] = cfi.split('-').map(Number); const t = d.querySelector('p')!.firstChild!; const r = d.createRange(); r.setStart(t, a); r.setEnd(t, b); return r },
+      },
+    }))
+    open('s1', null); await settle(); sent = []
+    send({ v: 1, type: 'rangeText', sessionId: 's1', id: 6, cfi: '2-9' }); await settle()
+    send({ v: 1, type: 'rangeText', sessionId: 's1', id: 7, cfi: 'bad' }); await settle()
+    expect(sent).toEqual([
+      { v: 1, type: 'rangeText', sessionId: 's1', id: 6, text: 'ttle of' }, // section 2's parsed copy: "Battle of Borodinó began"
+      { v: 1, type: 'rangeText', sessionId: 's1', id: 7, text: null },
+    ])
+    sent = []
+    send({ v: 1, type: 'rangeText', sessionId: 'other', id: 8, cfi: '2-9' }); await settle()
+    expect(sent).toEqual([])
+  })
 })
 
 // C-085: scroll mode's "Chapters" setting reaches the paginator as its `chapter-stop` attribute, and the One at a time

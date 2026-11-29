@@ -40,6 +40,11 @@ import app.fernreader.reader.search.SearchBookRef
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import app.fernreader.core.data.AnnotationUnion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -250,6 +255,8 @@ class ReaderController(
         /** The asked generation's counts as they arrive, stored once complete. */
         var countLinear: List<Int>? = null
         val countAcc = HashMap<Int, Int>()
+        /** C-127: the open `rangeText` requests (a merged annotation's text) by id. */
+        val rangeTexts = HashMap<Int, CompletableDeferred<String?>>()
     }
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -1093,6 +1100,11 @@ class ReaderController(
     /**
      * Highlight/Underline: stored at once in the last-used colour (original CFI and section, current chapter label) and
      * drawn on the page (virtual CFI). No colour row follows (C-124: the card's dots pick the colour first).
+     *
+     * C-127 (2): highlights and underlines are separate layers. A new one that overlaps annotations of its style, or lies
+     * inside one, joins them into one ([AnnotationUnion]): the union's range and text (read from the page, which has the
+     * document), the colour just chosen, the notes joined, the earliest one's id; the others are tombstoned, all in one
+     * write. Inside (or equal to) a single one, it is only recoloured. PDF: a union across pages only in Scroll mode.
      */
     private fun annotateSelection(style: String) {
         val s = session ?: return
@@ -1105,18 +1117,66 @@ class ReaderController(
         val href = if (s.pdf) pdfChapterHref(st.toc, sel.sectionIndex) ?: st.currentTocHref else st.currentTocHref
         val chapter = chapterTitle(st.toc, href, st.title)
         val spine = s.map.textToOriginal(TextPos(sel.sectionIndex, 0)).spineIndex
+        val crossPages = !s.pdf || web().flow == "scrolled"
+        val original = s.map.cfiToOriginal(cfi)
+        val text = annotationText(sel.text)
         scope.launch {
             try {
-                if (bookFile?.unchanged() == false) return@launch // R-008, as for a bookmark
-                val a = port.add(bookId, s.map.cfiToOriginal(cfi), spine, annotationText(sel.text), chapter, color, style)
-                if (session !== s) return@launch
-                probe.ev("annotation_added", style)
-                drawAnnotation(s, a)
+                annotating.withLock {
+                    if (bookFile?.unchanged() == false) return@launch // R-008, as for a bookmark
+                    for (attempt in 0..1) {
+                        val existing = port.annotations(bookId).first()
+                        when (val plan = AnnotationUnion.plan(existing, original, spine, style, crossPages)) {
+                            AnnotationUnion.Add -> {
+                                val a = port.add(bookId, original, spine, text, chapter, color, style)
+                                if (session !== s) return@launch
+                                probe.ev("annotation_added", style)
+                                drawAnnotation(s, a)
+                                return@launch
+                            }
+                            is AnnotationUnion.Recolor -> {
+                                val a = existing.first { it.id == plan.id }
+                                if (a.color != color) port.update(a.id, color = color)
+                                if (session !== s) return@launch
+                                probe.ev("annotation_recoloured", style)
+                                drawAnnotation(s, a.copy(color = color))
+                                return@launch
+                            }
+                            is AnnotationUnion.Merge -> {
+                                val read = if (session === s) rangeText(s, s.map.cfiToVirtual(plan.cfi)) else null
+                                val union = read?.let(::annotationText)?.takeIf { it.isNotEmpty() } ?: AnnotationUnion.stitch(plan.pieces, text)
+                                val a = port.merge(plan.keep.id, plan.remove.map { it.id }, plan.cfi, plan.spineIndex, union, plan.chapter ?: chapter, color, plan.note)
+                                    ?: continue // one of them changed meanwhile: plan again
+                                if (session !== s) return@launch
+                                probe.ev("annotation_merged", "${plan.remove.size + 1}")
+                                for (r in plan.remove) eraseAnnotation(s, r.id)
+                                drawAnnotation(s, a)
+                                return@launch
+                            }
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failed("adding a highlight", e, showIfOpen = false)
             }
+        }
+    }
+
+    /** C-127: one annotation write at a time, so two quick highlights plan from each other's result. */
+    private val annotating = Mutex()
+
+    /** C-127: the page's text for the virtual range [cfi], or null (no answer in time, or it did not resolve). */
+    private suspend fun rangeText(s: Session, cfi: String): String? {
+        val id = ++listRequests
+        val answer = CompletableDeferred<String?>()
+        s.rangeTexts[id] = answer
+        try {
+            readerView.send(ToWeb.RangeText(sessionId = s.id, id = id, cfi = cfi))
+            return withTimeoutOrNull(RANGE_TEXT_MS) { answer.await() }
+        } finally {
+            s.rangeTexts.remove(id)
         }
     }
 
@@ -1394,6 +1454,7 @@ class ReaderController(
                 s.countGen = m.gen; s.countKey = m.key; s.countLinear = null; s.countAcc.clear()
                 resolveCount(s)
             }
+            is FromWeb.RangeText -> if (m.sessionId == s.id) s.rangeTexts[m.id]?.complete(m.text)
             is FromWeb.TextOffsets -> if (m.sessionId == s.id) {
                 val cfis = s.pageRequests.remove(m.id) ?: return
                 val labels = HashMap<String, String>()
@@ -1441,6 +1502,8 @@ class ReaderController(
 
 private const val STORAGE = "storage"
 private const val HIT_NOT_FOUND = "hit_not_found"
+/** C-127: how long a merge waits for the page to read the union's text before it stitches the pieces' texts. */
+private const val RANGE_TEXT_MS = 2_000L
 private const val STATS_KIND = "section-stats.v1"
 
 /**
