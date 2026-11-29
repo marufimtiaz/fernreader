@@ -88,8 +88,9 @@ class LibraryFilterUiTest {
         titles.forEach { obj(By.text(it), it) }
         (all - titles.toSet()).forEach { t -> assertTrue("not shown: $t", device.wait(Until.gone(By.text(t)), 5_000)) }
     }
-    private fun openSheet() { obj(By.desc(Copy.sortAndFilter), "sort and filter button").click(); obj(By.text(Copy.clearFilters), "the sheet") }
-    private fun closeSheet() { device.pressBack(); assertTrue("sheet closed", device.wait(Until.gone(By.text(Copy.clearFilters)), 5_000)) }
+    // The sheet is told by its "Reading progress" group: "Clear filters" is also the no-match state's action (C-121).
+    private fun openSheet() { obj(By.desc(Copy.sortAndFilter), "sort and filter button").click(); obj(By.text(Copy.progressGroup), "the sheet") }
+    private fun closeSheet() { device.pressBack(); assertTrue("sheet closed", device.wait(Until.gone(By.text(Copy.progressGroup)), 5_000)) }
     /** The label may be a child text node of the button (always enabled itself): the button decides. */
     private fun clearEnabled(): Boolean = obj(By.text(Copy.clearFilters), "clear").let { it.isEnabled && it.parent?.isEnabled != false }
     private fun chip(label: String) = obj(By.text(label), label).click()
@@ -156,7 +157,7 @@ class LibraryFilterUiTest {
             // a sort choice in the sheet applies at once and the sheet stays for filters
             obj(By.text(Copy.sortName(LibrarySort.ADDED)), "Date added").click()
             withTimeout(5_000) { a.library.ui.first { it.sort == LibrarySort.ADDED } }
-            obj(By.text(Copy.clearFilters), "the sheet stays")
+            obj(By.text(Copy.progressGroup), "the sheet stays")
             chip("PDF")
             closeSheet(); shown(paper, report)
         }
