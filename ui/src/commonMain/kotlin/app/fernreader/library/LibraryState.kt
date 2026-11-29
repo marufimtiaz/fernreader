@@ -1,5 +1,6 @@
 package app.fernreader.library
 
+import app.fernreader.core.data.BookActivity
 import app.fernreader.core.data.CollectionEntity
 import app.fernreader.core.data.LibraryBook
 import app.fernreader.core.data.LibraryOps
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -50,6 +53,10 @@ data class LibraryUi(
     val searchOpen: Boolean = false,
     val layout: LibraryLayout = LibraryLayout.GRID,
     val sort: LibrarySort = LibrarySort.RECENT,
+    /** C-121: the filters (saved like the sort). */
+    val filter: LibraryFilter = LibraryFilter(),
+    /** C-121: books in the view that pass the filters, before the search (0 with books in view: the filters' empty state). */
+    val filtered: Int = 0,
     val scan: ScanState = ScanState(),
     val failures: List<ScanFailureEntity> = emptyList(),
     val failureNoticeVisible: Boolean = false,
@@ -97,27 +104,46 @@ class LibraryState(
     private val ops: LibraryOps? = null,
     /** F-017: whether the folder view is on (settings; on by default, C-074). */
     folderView: Flow<Boolean> = flowOf(true),
+    /** C-121: progress, annotations and bookmarks by book id (one live query); collected only while a filter needs them. */
+    activity: Flow<Map<String, BookActivity>> = flowOf(emptyMap()),
 ) {
     private data class Prefs(val query: String = "", val layout: LibraryLayout = LibraryLayout.GRID, val sort: LibrarySort = LibrarySort.RECENT,
                              val dismissed: ScanEvent.Complete? = null, val missing: LibraryBook? = null, val loaded: Boolean = false,
                              val views: List<LibraryView> = listOf(LibraryView.All), val selected: Set<String> = emptySet(),
                              val drawerOpen: Boolean = false, val includeSubfolders: Boolean = false, val collapsed: Set<String> = emptySet(),
-                             val drawerExpanded: Set<String> = emptySet(), val searchOpen: Boolean = false)
+                             val drawerExpanded: Set<String> = emptySet(), val searchOpen: Boolean = false,
+                             val filter: LibraryFilter = LibraryFilter())
     private val prefs = MutableStateFlow(Prefs())
     /** Every library book, unfiltered (pickers and the delete dialog's file count). */
     val allBooks: Flow<List<LibraryBook>> = books
     private val collectionsFlow: Flow<List<CollectionEntity>> = ops?.collections() ?: flowOf(emptyList())
 
+    /** C-121: [BookFacts] by book id; [loaded] false while no filter needs them (nothing is queried then). */
+    private class Facts(val loaded: Boolean, val byBook: Map<String, BookFacts>)
+    /**
+     * Only while a filter needs them, so the reader's position writes cost the library nothing otherwise; reduced to
+     * what can change a match, so a page turn inside a book being read changes nothing downstream.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val facts: Flow<Facts> = prefs.map { it.filter.needsFacts }.distinctUntilChanged().flatMapLatest { need ->
+        if (!need) flowOf(Facts(false, emptyMap()))
+        else activity.map { m -> m.mapValues { BookFacts.of(it.value) } }.distinctUntilChanged().map { Facts(true, it) }
+    }
+
     val ui: StateFlow<LibraryUi> = combine(
-        books, failures, scan, prefs, combine(collectionsFlow, folderView) { c, f -> c to f },
-    ) { all, fails, s, p, (cols, folderOn) ->
+        books, failures, scan, prefs, combine(collectionsFlow, folderView, facts) { c, f, x -> Triple(c, f, x) },
+    ) { all, fails, s, p, (cols, folderOn, facts) ->
+        // a filter that needs facts not read yet: keep what is shown (no flash of a wrong or empty list)
+        if (p.filter.needsFacts && !facts.loaded) return@combine null
         val view = p.views.last()
         val inView = inView(all, view, p.includeSubfolders)
-        val shown = arrange(inView, p.query, p.sort)
+        val passing = filter(inView, p.filter, facts.byBook)
+        val shown = arrange(passing, p.query, p.sort)
         val visible = all.mapTo(HashSet()) { it.id }
         val folders = if (folderOn || view == LibraryView.Folders) folderBooks(all) else emptyMap()
         LibraryUi(
-            books = shown, total = all.size, query = p.query, searchOpen = p.searchOpen, layout = p.layout, sort = p.sort, scan = s,
+            books = shown, total = all.size, query = p.query, searchOpen = p.searchOpen, layout = p.layout, sort = p.sort,
+            filter = p.filter, filtered = passing.size, scan = s,
             failures = fails,
             failureNoticeVisible = fails.isNotEmpty() && !s.running && s.lastComplete != null && s.lastComplete !== p.dismissed,
             loaded = p.loaded, missing = p.missing, // shown once the saved layout/sort are known (no flash)
@@ -135,7 +161,7 @@ class LibraryState(
             drawerFolders = if (folderOn) DrawerFolders.build(folders, p.drawerExpanded) else DrawerFolders(),
             read = readOrder(all),
         )
-    }.flowOn(compute).stateIn(scope, SharingStarted.Eagerly, LibraryUi()) // R-005: sorting off the main thread
+    }.filterNotNull().flowOn(compute).stateIn(scope, SharingStarted.Eagerly, LibraryUi()) // R-005: filtering and sorting off the main thread
 
     private val resumeChecks = MutableStateFlow(0)
     /**
@@ -160,7 +186,8 @@ class LibraryState(
         scope.launch {
             val layout = settings.get(SettingsStore.LIBRARY_LAYOUT)?.let { v -> LibraryLayout.entries.firstOrNull { it.name == v } }
             val sort = settings.get(SettingsStore.LIBRARY_SORT)?.let { v -> LibrarySort.entries.firstOrNull { it.name == v } }
-            prefs.value = prefs.value.copy(layout = layout ?: prefs.value.layout, sort = sort ?: prefs.value.sort, loaded = true)
+            val filter = settings.get(SettingsStore.LIBRARY_FILTER)?.let(LibraryFilter::decode)
+            prefs.value = prefs.value.copy(layout = layout ?: prefs.value.layout, sort = sort ?: prefs.value.sort, filter = filter ?: prefs.value.filter, loaded = true)
         }
     }
 
@@ -257,6 +284,9 @@ class LibraryState(
     fun toggleLayout() = setLayout(if (prefs.value.layout == LibraryLayout.GRID) LibraryLayout.LIST else LibraryLayout.GRID)
     fun setLayout(l: LibraryLayout) { prefs.value = prefs.value.copy(layout = l); scope.launch { settings.put(SettingsStore.LIBRARY_LAYOUT, l.name) } }
     fun setSort(s: LibrarySort) { prefs.value = prefs.value.copy(sort = s); scope.launch { settings.put(SettingsStore.LIBRARY_SORT, s.name) } }
+    /** C-121: the filters, saved at once (like the sort). */
+    fun setFilter(f: LibraryFilter) { prefs.value = prefs.value.copy(filter = f); scope.launch { settings.put(SettingsStore.LIBRARY_FILTER, f.encode()) } }
+    fun clearFilters() = setFilter(LibraryFilter())
     fun dismissFailures() { prefs.value = prefs.value.copy(dismissed = ui.value.scan.lastComplete) }
     fun remove(bookId: String) { scope.launch { remove.invoke(bookId) } }
 
@@ -285,6 +315,10 @@ class LibraryState(
                 all.filter { b -> b.folders.any { it == dir || (includeSubfolders && it.startsWith("$dir/")) } }
             }
         }
+
+        /** C-121: the books that pass [filter] ([facts] by book id; a book without any: not started, nothing marked). */
+        fun filter(books: List<LibraryBook>, filter: LibraryFilter, facts: Map<String, BookFacts>): List<LibraryBook> =
+            if (!filter.active) books else books.filter { filter.matches(it, facts[it.id]) }
 
         /** C-092: the books that have been read, most recent first. */
         fun readOrder(all: List<LibraryBook>): List<LibraryBook> =

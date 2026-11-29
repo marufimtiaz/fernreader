@@ -8,6 +8,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalDrawerSheet
@@ -52,6 +54,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -184,6 +187,7 @@ fun LibraryScreen(state: LibraryState, actions: LibraryActions, probe: EventProb
                             ui.total == 0 && ui.view == LibraryView.All -> EmptyLibrary(ui.scan.running, actions.onRescan, actions.onOpenPicker)
                             ui.view == LibraryView.Folders -> FolderList(ui.folderTree, listEnd, onOpen = { state.pushView(LibraryView.Folder(it)) }, onToggle = state::toggleFolder)
                             ui.inView == 0 -> EmptyView(ui.view, onAddBooks = { dialog = Dialog.AddBooks }, onAllBooks = { state.openView(LibraryView.All) })
+                            ui.filtered == 0 -> NoFilterMatch(onClear = state::clearFilters) // C-121: the filters left nothing
                             ui.books.isEmpty() -> Text(Copy.noMatch(ui.query), Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge)
                             ui.layout == LibraryLayout.GRID -> Grid(ui.books, ui.query, ui.selected, listEnd, state, actions.onOpen, probe)
                             else -> ListLayout(ui.books, ui.query, ui.selected, listEnd, state, actions.onOpen, probe)
@@ -329,18 +333,14 @@ private fun Header(ui: LibraryUi, state: LibraryState, actions: LibraryActions, 
             style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (books) {
             BarIcon(AppIcons.Search, Copy.search, onClick = state::openSearch)
-            Box {
-                BarIcon(AppIcons.Sort, Copy.sortBy) { sortOpen = true }
-                DropdownMenu(sortOpen, onDismissRequest = { sortOpen = false }) {
-                    LibrarySort.entries.forEach { s ->
-                        val current = s == ui.sort
-                        DropdownMenuItem(text = { Text(Copy.sortName(s)) }, onClick = { state.setSort(s); sortOpen = false },
-                            modifier = Modifier.semantics { selected = current },
-                            leadingIcon = { Icon(sortIcon(s), null) },
-                            trailingIcon = { if (current) Icon(AppIcons.Check, null) else Spacer(Modifier.size(24.dp)) })
-                    }
-                }
+            // C-121: one button for the order and the filters; a small count while filters are on
+            BadgedBox(badge = {
+                val n = ui.filter.count
+                if (n > 0) Badge(Modifier.offset(x = (-10).dp, y = 10.dp).clearAndSetSemantics { contentDescription = Copy.filtersOn(n) }) { Text("$n") }
+            }) {
+                BarIcon(AppIcons.SortFilter, Copy.sortAndFilter) { sortOpen = true }
             }
+            if (sortOpen) SortFilterSheet(ui.sort, ui.filter, onSort = state::setSort, onFilter = state::setFilter, onDismiss = { sortOpen = false })
             if (ui.layout == LibraryLayout.GRID) BarIcon(AppIcons.ShowAsList, Copy.showAsList, onClick = state::toggleLayout)
             else BarIcon(AppIcons.ShowAsGrid, Copy.showAsGrid, onClick = state::toggleLayout)
         }
@@ -359,14 +359,6 @@ private fun Header(ui: LibraryUi, state: LibraryState, actions: LibraryActions, 
             }
         }
     }
-}
-
-/** C-086: the sort menu's icon for each order. */
-private fun sortIcon(s: LibrarySort) = when (s) {
-    LibrarySort.RECENT -> AppIcons.SortRecent
-    LibrarySort.ADDED -> AppIcons.SortAdded
-    LibrarySort.TITLE -> AppIcons.SortTitle
-    LibrarySort.AUTHOR -> AppIcons.SortAuthor
 }
 
 /** C-077: the search field in the bar; takes focus (and the keyboard) when it appears. */
@@ -446,6 +438,16 @@ private fun EmptyView(view: LibraryView, onAddBooks: () -> Unit, onAllBooks: () 
         Text(if (view is LibraryView.Collection) Copy.emptyCollection else Copy.emptyFolder, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         if (view is LibraryView.Collection) Button(onClick = onAddBooks) { Text(Copy.addBooks) }
         OutlinedButton(onClick = onAllBooks) { Text(Copy.allBooks) }
+    }
+}
+
+/** C-121: the view has books, but none passes the filters. */
+@Composable
+private fun NoFilterMatch(onClear: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(Copy.noFilterMatch, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        OutlinedButton(onClick = onClear) { Text(Copy.clearFilters) }
     }
 }
 

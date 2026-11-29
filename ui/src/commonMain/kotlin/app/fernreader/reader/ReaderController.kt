@@ -1367,7 +1367,7 @@ class ReaderController(
             is FromWeb.Relocate -> if (m.sessionId == s.id) {
                 probe.ev("relocate", m.cfi)
                 if (s.seek == null) s.bookId?.let { id ->
-                    val u = PositionWriter.Update(id, s.map.cfiToOriginal(m.cfi), m.fraction, s.map.textToOriginal(TextPos(m.sectionIndex, 0)).spineIndex)
+                    val u = PositionWriter.Update(id, s.map.cfiToOriginal(m.cfi), storedFraction(m, s.sections), s.map.textToOriginal(TextPos(m.sectionIndex, 0)).spineIndex)
                     s.last = u
                     bookFile?.let { f -> scope.launch { f.unchanged() } } // C-108 (b): a change closes the book (R-008)
                     positions.await().submit(u)

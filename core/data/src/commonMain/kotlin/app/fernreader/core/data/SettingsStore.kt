@@ -24,5 +24,7 @@ class SettingsStore(private val db: AppDatabase, private val clock: HybridClock)
         const val LIBRARY_SCOPE = "library.scope" // "everywhere" or an absolute folder path (picker UI: M7)
         const val LIBRARY_LAYOUT = "library.layout"
         const val LIBRARY_SORT = "library.sort"
+        /** C-121: the library's filters (the form LibraryFilter.encode writes). */
+        const val LIBRARY_FILTER = "library.filter"
     }
 }

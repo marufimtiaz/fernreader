@@ -114,6 +114,11 @@ class LibraryRepository(
         },
     )
 
+    /** C-121: [BookActivity] by book id, for the books that have any (a missing book: not started, nothing marked). */
+    fun bookActivity(): Flow<Map<String, BookActivity>> = db.libraryDao().bookActivity().map { rows ->
+        rows.associate { it.bookId to BookActivity(it.fraction ?: 0.0, it.annotated, it.bookmarked) }
+    }
+
     private fun toBook(it: LibraryRow) = LibraryBook(
         it.id, it.title, it.authors.split('\n').filter(String::isNotBlank), it.titleDirection, it.coverThumb, it.addedAt,
         it.lastOpenedAt, it.sortTitle, it.sortAuthor, it.path, it.paths.split('\n'),
