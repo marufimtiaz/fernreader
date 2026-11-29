@@ -209,15 +209,23 @@ class SelectionMenuTest {
         val dots = app.fernreader.core.data.HighlightColors.ALL.map { button(Copy.highlightColorName(it)).visibleBounds }
         val under = button(Copy.selUnderline).visibleBounds
         val second = listOf(Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore).map { button(it).visibleBounds }
-        for (b in dots + under) assertEquals("row 1 level: $b", dots[0].centerY(), b.centerY())
-        for (b in second) assertEquals("row 2 level: $b", second[0].centerY(), b.centerY())
+        // level within 3 dp: the dots' accessibility nodes report bounds a few px off where they are drawn (screenshot)
+        val tol = (3 * density).toInt()
+        for (b in dots + under) assertTrue("row 1 level: $b vs ${dots[0]}", Math.abs(dots[0].centerY() - b.centerY()) <= tol)
+        for (b in second) assertTrue("row 2 level: $b vs ${second[0]}", Math.abs(second[0].centerY() - b.centerY()) <= tol)
         val step = second[0].centerY() - dots[0].centerY()
         assertTrue("rows about 44 dp apart: ${step / density} dp", step >= (40 * density).toInt() && step <= (48 * density).toInt())
         assertTrue("card about two 44 dp rows: ${box.height() / density} dp", box.height() >= (84 * density).toInt() && box.height() <= (100 * density).toInt())
-        val left = dots.first().left; val right = under.right
-        assertTrue("row 2 under row 1: $second within [$left, $right]", second.all { it.left >= left - 1 && it.right <= right + 1 })
-        val gaps = listOf(second[0].left - left) + second.zipWithNext { a, b -> b.left - a.right } + listOf(right - second.last().right)
-        assertTrue("spread evenly: gaps $gaps px", gaps.max() - gaps.min() <= 3)
+        // Spread evenly, by centres (a button's accessibility bounds include its 48 dp minimum touch area): equal steps,
+        // the same margin to the card's sides, each margin a 12 dp-ish gap plus half a 40 dp slot.
+        val cs = second.map { it.centerX() }
+        val steps = cs.zipWithNext { a, b -> b - a }
+        assertTrue("row 2 under row 1: centres $cs in $box", cs.first() > box.left && cs.last() < box.right)
+        assertTrue("equal steps: $steps px", steps.max() - steps.min() <= tol)
+        val ml = cs.first() - box.left; val mr = box.right - cs.last()
+        assertTrue("same margins: $ml, $mr px", Math.abs(ml - mr) <= tol)
+        val gap = steps.average() - 40 * density
+        assertTrue("margin $ml px = gap ${gap.toInt()} + half a slot", Math.abs(ml - (gap + 20 * density)) <= tol)
     }
 
     @Test fun a_colour_dot_highlights_in_that_colour_in_one_tap(): Unit = run { hr, sc ->
