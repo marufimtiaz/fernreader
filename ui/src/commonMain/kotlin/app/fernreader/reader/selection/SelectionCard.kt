@@ -138,6 +138,9 @@ class SelectionCardModel(
 
     val shown: Boolean get() = _ui.value != null
 
+    /** Tests (C-126 timing): called with the card's alpha each time the shown card's layer is drawn. */
+    var onDrawn: ((alpha: Float) -> Unit)? = null
+
     fun show(anchor: CardAnchor) {
         if (!open) { open = true; session++; sessionApps = apps() }
         _ui.value = SelectionCardUi(anchor, sessionApps.orEmpty(), session)
@@ -248,12 +251,18 @@ private val Margin = 8.dp
 private const val AppearMs = 150
 private const val FadeMs = 100
 private const val SwitchMs = 200
-private const val AppearScale = 0.85f
+/**
+ * C-126: the card appears from a visible start (it is seen in the first frame after the finger lifts, then grows to full
+ * over [AppearMs]); it comes back after a handle drag from at least [AppearAlpha] too.
+ */
+private const val AppearScale = 0.9f
+private const val AppearAlpha = 0.4f
 
 /**
  * C-124/C-125: the selection card over the page, placed from [model] (nothing while it is hidden). [lastColor]: the
- * last-used highlight colour (ringed; Underline uses it). Appears with a fade and a scale from its pointer, fades when it
- * goes or steps aside for a handle drag; the More list cross-fades in while the card's size animates. Still otherwise.
+ * last-used highlight colour (ringed; Underline uses it). Appears with a fade and a scale from its pointer (C-126: from a
+ * visible start, in the first frame after the show), fades when it goes or steps aside for a handle drag; the More list
+ * cross-fades in while the card's size animates. Still otherwise.
  */
 @Composable
 fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: SelectionCardColors, actions: SelectionCardActions) {
@@ -262,7 +271,10 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
     val current = ui
     // the card last shown, kept while it fades out
     var kept by remember { mutableStateOf<SelectionCardUi?>(null) }
-    SideEffect { if (current != null) kept = current }
+    // C-126: once shown the card stays composed while it is hidden (not placed: neither drawn nor touched): the next show
+    // only places it, a frame without composing the buttons again
+    var last by remember { mutableStateOf<SelectionCardUi?>(null) }
+    SideEffect { if (current != null) { kept = current; last = current } }
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(1f) }
     var appeared by remember { mutableIntStateOf(-1) }
@@ -270,16 +282,28 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
         if (current != null) {
             if (current.session != appeared) { // a new card: fade and scale in from the pointer
                 appeared = current.session
-                scale.snapTo(AppearScale); alpha.snapTo(0f)
+                scale.snapTo(AppearScale); alpha.snapTo(AppearAlpha)
                 launch { scale.animateTo(1f, tween(AppearMs)) }
                 alpha.animateTo(1f, tween(AppearMs))
-            } else alpha.animateTo(1f, tween(FadeMs)) // back after a handle drag: only a fade
+            } else { // back after a handle drag: only a fade
+                if (alpha.value < AppearAlpha) alpha.snapTo(AppearAlpha)
+                alpha.animateTo(1f, tween(FadeMs))
+            }
         } else if (kept != null) {
             alpha.animateTo(0f, tween(FadeMs))
             kept = null
         }
     }
-    val u = current ?: kept ?: return
+    val u = current ?: kept ?: last ?: return
+    val placed = current != null || kept != null
+    // C-126: the frame that first shows the card draws it at the appear start already (the effect above snaps the
+    // animations only after that frame's composition): seen at once, never a frame or two at alpha 0. Read in the layers.
+    fun shownAlpha(): Float = when {
+        current == null -> alpha.value
+        current.session != appeared -> AppearAlpha
+        else -> maxOf(alpha.value, AppearAlpha)
+    }
+    fun shownScale(): Float = if (current != null && current.session != appeared) AppearScale else scale.value
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val dir = LocalLayoutDirection.current
@@ -289,7 +313,8 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
         Layout(
             content = {
                 Surface(
-                    Modifier.layoutId("card").semantics { contentDescription = Copy.selCard },
+                    // hidden, the composed card is out of the accessibility tree too (an unplaced node is still in it)
+                    Modifier.layoutId("card").then(if (placed) Modifier.semantics { contentDescription = Copy.selCard } else Modifier.clearAndSetSemantics {}),
                     shape = RoundedCornerShape(Corner), color = colors.surface, contentColor = colors.content,
                     shadowElevation = 6.dp, border = colors.outline?.let { BorderStroke(Dp.Hairline, it) },
                 ) {
@@ -315,6 +340,7 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
                 }
             },
         ) { measurables, constraints ->
+            if (!placed) return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
             val ox = origin.x.roundToInt(); val oy = origin.y.roundToInt()
             val b = WindowRect(
                 ox + insets.getLeft(density, dir), oy + insets.getTop(density),
@@ -334,9 +360,12 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
             val pointerPivot = TransformOrigin(0.5f, if (pl.above) 1f else 0f)
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val x = pl.x - ox; val y = pl.y - oy
-                card.placeWithLayer(x, y) { this.alpha = alpha.value; scaleX = scale.value; scaleY = scale.value; transformOrigin = cardPivot }
+                card.placeWithLayer(x, y) {
+                    this.alpha = shownAlpha(); scaleX = shownScale(); scaleY = shownScale(); transformOrigin = cardPivot
+                    if (current != null) model.onDrawn?.invoke(this.alpha)
+                }
                 pointer.placeWithLayer(x + pl.pointerX - pw / 2, if (pl.above) y + card.height - 1 else y - ph + 1) {
-                    this.alpha = alpha.value; scaleX = scale.value; scaleY = scale.value; transformOrigin = pointerPivot
+                    this.alpha = shownAlpha(); scaleX = shownScale(); scaleY = shownScale(); transformOrigin = pointerPivot
                 }
             }
         }

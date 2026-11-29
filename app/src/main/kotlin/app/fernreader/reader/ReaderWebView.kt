@@ -58,8 +58,9 @@ class ReaderWebView(context: Context) : WebView(context) {
 
     /**
      * The WebView's floating action mode, shown as our card. Its menu is a real one (a [PopupMenu]'s, never shown) that
-     * the WebView may fill; nothing reads it. hide/show follow FloatingActionMode: `hide(d)` hides for d ms (at most
-     * [MAX_HIDE]), `hide(0)` shows again at once.
+     * the WebView may fill; nothing reads it. hide/show follow FloatingActionMode, but for the WebView's show delay
+     * ([cardHideMs]): `hide(d)` hides for d ms (at most [MAX_HIDE]) while a handle is dragged or the page scrolls, `hide(0)`
+     * and a short hide (the WebView's "show again soon" when the drag or scroll ended) show at once.
      */
     private class CardActionMode(
         private val view: ReaderWebView,
@@ -100,7 +101,7 @@ class ReaderWebView(context: Context) : WebView(context) {
 
         override fun hide(duration: Long) {
             if (finished) return
-            val d = (if (duration == DEFAULT_HIDE_DURATION.toLong()) android.view.ViewConfiguration.getDefaultActionModeHideDuration() else duration).coerceAtMost(MAX_HIDE)
+            val d = cardHideMs(duration, android.view.ViewConfiguration.getDefaultActionModeHideDuration())
             view.removeCallbacks(unhide)
             if (d <= 0) { hidden = false; refresh(); return }
             hidden = true
@@ -130,10 +131,25 @@ class ReaderWebView(context: Context) : WebView(context) {
         override fun getCustomView(): View? = custom
 
         companion object {
-            /** As FloatingActionMode's limit: a longer hide is cut to this (the WebView repeats its hides while needed). */
-            const val MAX_HIDE = 3_000L
             /** Diagnostics: `setprop log.tag.EPRSEL DEBUG`. */
             const val TAG = "EPRSEL"
         }
     }
+}
+
+/** As FloatingActionMode's limit: a longer hide is cut to this (the WebView repeats its hides while needed). */
+internal const val MAX_HIDE = 3_000L
+
+/**
+ * C-126: how long the card stays hidden for the WebView's `ActionMode.hide(requested)`; 0: it shows at once.
+ * [defaultHide]: `ViewConfiguration.getDefaultActionModeHideDuration()`, what [ActionMode.DEFAULT_HIDE_DURATION] means.
+ *
+ * The WebView hides its menu for [defaultHide] while a handle is dragged or the page scrolls or flings, repeating the call
+ * before it runs out; when the drag or scroll ends it asks for a short hide (300 ms) so the menu comes back after it. A
+ * hide shorter than [defaultHide] is that "show again soon": the card shows now, as the finger lifts (C-126: within a frame
+ * or two). The finger itself is tracked apart ([ReaderWebView.dispatchTouchEvent]); a handle's touches go to its own window.
+ */
+internal fun cardHideMs(requested: Long, defaultHide: Long): Long {
+    val d = if (requested == ActionMode.DEFAULT_HIDE_DURATION.toLong()) defaultHide else requested
+    return if (d < defaultHide) 0 else d.coerceAtMost(MAX_HIDE)
 }
