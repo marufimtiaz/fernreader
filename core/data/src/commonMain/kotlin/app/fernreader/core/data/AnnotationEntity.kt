@@ -76,15 +76,16 @@ abstract class AnnotationDao {
     /**
      * C-127, one transaction (R-009): [keepId] takes the merged range, text, chapter, colour and note (its id and created
      * time stay, updated now) and every [removeIds] row is tombstoned. Nothing is written, and null returned, when any of
-     * them is gone or no longer live (the caller plans again).
+     * them is gone or no longer live (the caller plans again). C-129: [style] (null: unchanged) is the union's style.
      */
     @Transaction
     open suspend fun merge(
         keepId: String, removeIds: List<String>, at: Long, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?,
+        style: String?,
     ): AnnotationEntity? {
         val keep = anyRow(keepId)?.takeIf { !it.deleted } ?: return null
         val gone = removeIds.map { anyRow(it)?.takeIf { r -> !r.deleted && r.bookId == keep.bookId } ?: return null }
-        val merged = keep.copy(cfi = cfi, spineIndex = spineIndex, text = text, chapter = chapter, color = color, note = note, updatedAt = at)
+        val merged = keep.copy(cfi = cfi, spineIndex = spineIndex, text = text, chapter = chapter, color = color, style = style ?: keep.style, note = note, updatedAt = at)
         upsert(merged)
         for (r in gone) upsert(r.copy(deleted = true, updatedAt = at))
         return merged
@@ -130,9 +131,13 @@ interface AnnotationPort {
     /**
      * C-127: one write: [keepId] becomes the union ([cfi], [spineIndex], [text], [chapter]) in [color] with [note] (blank =
      * none), keeping its id and created time; [removeIds] are tombstoned (kept for sync and backup). Null, and nothing
-     * written, when any of them is no longer live.
+     * written, when any of them is no longer live. C-129: [style], when given, is the union's style (a restyle merge
+     * that keeps the restyled annotation's id).
      */
-    suspend fun merge(keepId: String, removeIds: List<String>, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?): Annotation?
+    suspend fun merge(
+        keepId: String, removeIds: List<String>, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?,
+        style: String? = null,
+    ): Annotation?
 }
 
 class AnnotationStore(private val db: AppDatabase, private val clock: HybridClock) : AnnotationPort {
@@ -156,8 +161,10 @@ class AnnotationStore(private val db: AppDatabase, private val clock: HybridCloc
     override suspend fun restore(id: String, note: String?): Annotation? =
         db.annotationDao().restore(id, clock.now(), note?.takeIf { it.isNotBlank() })?.toDomain()
 
-    override suspend fun merge(keepId: String, removeIds: List<String>, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?): Annotation? =
-        db.annotationDao().merge(keepId, removeIds, clock.now(), cfi, spineIndex, text, chapter, color, note?.takeIf { it.isNotBlank() })?.toDomain()
+    override suspend fun merge(
+        keepId: String, removeIds: List<String>, cfi: String, spineIndex: Int, text: String, chapter: String, color: String, note: String?, style: String?,
+    ): Annotation? =
+        db.annotationDao().merge(keepId, removeIds, clock.now(), cfi, spineIndex, text, chapter, color, note?.takeIf { it.isNotBlank() }, style)?.toDomain()
 
     private fun AnnotationEntity.toDomain() = Annotation(id, bookId, cfi, spineIndex, text, chapter, color, style, note, createdAt, updatedAt)
 }
