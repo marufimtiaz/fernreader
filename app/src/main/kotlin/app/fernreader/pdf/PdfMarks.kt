@@ -62,9 +62,11 @@ internal data class PdfPagePoint(val page: Int, val x: Double, val y: Double, va
  * - Long press: the word under the finger ([PdfSelection.word], hyphenated words whole); moving on without lifting grows
  *   it by words. Two handles (the platform's text-select drawables) move its ends; a tap elsewhere ends it. In Scroll
  *   mode it may cross page breaks; in Pages mode it stays on its page and a turn ends it.
- * - When it settles (finger up) the selection card shows (C-124, [card], as for EPUB); it hides while a handle is dragged
- *   or the page pans, zooms or slides, and comes back at the new place. [Listener.onSelection] reports the selection
- *   (the controller keeps it for the card's actions) as a `pdf:` range and its copy text ([PdfSelection.text]).
+ * - The selection card (C-124, [card], as for EPUB) shows as soon as the long press selects the word, the finger still
+ *   down (C-128); it hides while that finger moves on past the touch slop to grow the selection, while a handle is dragged
+ *   or the page pans, zooms or slides, and comes back at the new place when the finger lifts. [Listener.onSelection]
+ *   reports the selection (the controller keeps it for the card's actions) as a `pdf:` range and its copy text
+ *   ([PdfSelection.text]), when the word is selected and again when a drag ends.
  * - Highlights and underlines ([setAll], [put], [remove]) are drawn from the engine's rects, read once per page when the
  *   page comes near (one call per mark on the page) and kept as paths in PDF points, so zoom, pan and slides only change
  *   the canvas matrix. Colours: [app.fernreader.reader.display.PdfPageColors.mark] (the EPUB look; not the page's colour
@@ -117,6 +119,12 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
     private enum class Drag { NONE, WORD, FIRST, LAST }
     private var drag = Drag.NONE
     private var fingerDown = false
+    /** Where the long press went down (view px) and whether its finger has since moved past the touch slop (C-128). */
+    private var pressX = 0f; private var pressY = 0f
+    private var growing = false
+    private val touchSlop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop
+    /** The selection last reported to the listener (a settle that changed nothing is not reported again). */
+    private var reported: PdfSelection? = null
     /** The word a long press selected (the selection grows from it while the finger stays down). */
     private var pressed: PdfSelection? = null
     /** From the finger to the point on the text line it moves (a handle hangs below its line). */
@@ -320,6 +328,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         val d = host.document ?: return false
         drag = Drag.WORD
         grabDx = 0f; grabDy = 0f
+        pressX = x; pressY = y; growing = false
         pressJob?.cancel()
         pressJob = scope.launch {
             val c = try { d.charAt(pt.page, pt.x, pt.y, PRESS_TOLERANCE) } catch (e: CancellationException) { throw e } catch (e: Exception) { -1 }
@@ -329,7 +338,9 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             pressed = word
             show(word)
-            if (!fingerDown) { drag = Drag.NONE; settleSelection() }
+            // C-128: the card shows now, the finger still down (it steps aside if the finger then grows the selection)
+            if (!fingerDown) drag = Drag.NONE
+            settleSelection()
         }
         return true
     }
@@ -343,6 +354,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             MotionEvent.ACTION_DOWN -> {
                 fingerDown = true
                 drag = Drag.NONE
+                growing = false
                 if (selection == null) return false
                 val h = handleAt(ev.x, ev.y) ?: return false
                 drag = h
@@ -356,6 +368,10 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             }
             MotionEvent.ACTION_MOVE -> {
                 if (drag == Drag.NONE) return false
+                if (drag == Drag.WORD && !growing && kotlin.math.hypot(ev.x - pressX, ev.y - pressY) > touchSlop) {
+                    growing = true // the long press's finger moves on: it grows the selection, the card steps aside
+                    if (cardOpen) card?.hide()
+                }
                 if (selection != null) dragTo(ev.x - grabDx, ev.y - grabDy)
                 return true
             }
@@ -364,6 +380,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
                 if (drag == Drag.NONE) return false
                 val was = drag
                 drag = Drag.NONE
+                growing = false
                 // a long press still waiting for its word settles when the word comes
                 if (was != Drag.WORD || selection != null) finishDrag()
                 return true
@@ -470,23 +487,29 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
                 paths[p] = union(rects)
             }
             if (gen != selGen || host.document !== d) return@launch
+            if (selPaths.isEmpty() && paths.isNotEmpty()) selectionDrawnAt = android.os.SystemClock.uptimeMillis()
             selPaths.clear(); selPaths.putAll(paths)
             firstRect = first; lastRect = last
             host.redraw()
-            if (!fingerDown) showCard()
+            showCard()
         }
     }
 
-    /** The selection is final for now: the card opens at once (C-126), and it is reported once its text is read. */
+    /**
+     * The selection is final for now (the long press selected its word, or a drag ended): the card opens at once (C-126,
+     * C-128), and the selection is reported once its text is read, unless it was reported already.
+     */
     private fun settleSelection() {
         val s = selection ?: return
         val d = host.document ?: return
         cardOpen = true
         showCard()
+        if (s == reported) return
         scope.launch {
             val pageTexts = HashMap<Int, String>()
             for (p in s.pages) pageTexts[p] = text(d, p)
-            if (selection != s) return@launch
+            if (selection != s || s == reported) return@launch
+            reported = s
             val t = s.text { pageTexts[it].orEmpty() }
             listener?.onSelection(s.locator, t)
         }
@@ -496,7 +519,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         val had = selection != null || drag != Drag.NONE
         pressJob?.cancel(); rectJob?.cancel(); dragJob?.cancel()
         dragJob = null; dragAt = null
-        selection = null; pressed = null; selGen++
+        selection = null; pressed = null; reported = null; growing = false; selGen++
         if (drag == Drag.FIRST || drag == Drag.LAST || drag == Drag.WORD) drag = Drag.NONE
         selPaths.clear(); firstRect = null; lastRect = null
         if (cardOpen) { cardOpen = false; card?.close() }
@@ -508,10 +531,19 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
 
     // ---- the selection card ----
 
-    /** The card at the selection's place now (when wanted, the finger is up and some of it is on screen). */
+    /**
+     * The card at the selection's place now, when wanted and some of it is on screen, unless a finger moves it: a handle
+     * drag, the long press's finger growing the selection (past the slop), or a finger down on the page (a pan, until it
+     * settles). The long press's finger held still keeps it shown (C-128).
+     */
     private fun showCard() {
         val c = card ?: return
-        if (!cardOpen || fingerDown || drag != Drag.NONE) return
+        val moving = when (drag) {
+            Drag.NONE -> fingerDown
+            Drag.WORD -> growing
+            Drag.FIRST, Drag.LAST -> true
+        }
+        if (!cardOpen || moving) return
         val r = textRect()
         if (r == null) { c.hide(); return }
         val loc = IntArray(2)
@@ -533,6 +565,10 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         if (!any || !u.intersect(0f, 0f, view.width.toFloat(), view.height.toFloat())) return null
         return Rect(u.left.toInt(), u.top.toInt(), u.right.toInt(), u.bottom.toInt())
     }
+
+    /** Tests (C-128): uptime when a new selection was first drawn (its rects read; it shows in the next frame). */
+    @Volatile var selectionDrawnAt = 0L
+        private set
 
     /** Tests: the card is wanted for the settled selection (shown unless the finger or the page is moving). */
     val cardWanted: Boolean get() = cardOpen

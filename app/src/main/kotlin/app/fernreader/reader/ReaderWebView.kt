@@ -8,6 +8,9 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.textclassifier.TextClassifier
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.PopupMenu
 import app.fernreader.reader.selection.CardAnchor
@@ -21,12 +24,30 @@ import app.fernreader.reader.selection.WindowRect
  * the system's (hide while a handle is dragged or the page scrolls, a new content rect when the selection moves, finish
  * when the selection ends), and the mode passes that on to the card. Refusing the mode instead (null) would make the
  * WebView drop the selection. Other action modes (none for book text) go to the system as before.
+ *
+ * C-128: the card shows as the mode starts, also while the long press's finger is still down; it steps aside while a
+ * finger on the page moves past the touch slop (growing the selection, a pan) and comes back as it lifts. The WebView's
+ * text classifier is off ([TextClassifier.NO_OP]): with it, the WebView started the mode only after asking the system to
+ * widen the word to an entity (hundreds of ms on some phones), and the card has no place for its suggestions. The
+ * WebView's own Share, Web search and text-action items are off too: nothing reads the mode's menu, and filling them
+ * (a package-manager query per selection) took 14-40 ms of each mode's start on the emulator.
  */
 class ReaderWebView(context: Context) : WebView(context) {
     /** The card the selection shows (the controller's); null: the system's toolbar as before (tests of the bare view). */
     var selectionCard: SelectionCardModel? = null
+        set(v) {
+            field = v
+            if (v != null) {
+                if (android.os.Build.VERSION.SDK_INT >= 27) setTextClassifier(TextClassifier.NO_OP)
+                settings.disabledActionModeMenuItems = WebSettings.MENU_ITEM_SHARE or WebSettings.MENU_ITEM_WEB_SEARCH or WebSettings.MENU_ITEM_PROCESS_TEXT
+            }
+        }
     private var mode: CardActionMode? = null
-    private var fingerDown = false
+    /** A finger on the page moved past the touch slop since it went down, or a second one came (C-128). */
+    private var fingerMoved = false
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
         val card = selectionCard
@@ -39,11 +60,18 @@ class ReaderWebView(context: Context) : WebView(context) {
         return m
     }
 
-    /** The card waits for the finger to lift (C-124 (4)): it appears after a long press or a handle drag ends. */
+    /**
+     * C-128: a finger held still keeps the card (the long press that made the selection, a tap's down); once it moves past
+     * the touch slop (it grows the selection or pans the page) or a second finger comes, the card steps aside until the
+     * finger lifts, and then shows at once where the selection is ([CardActionMode.refresh]; the WebView's own hides still
+     * apply). A handle's touches go to its own window, not here.
+     */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { fingerDown = true; mode?.refresh() }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { fingerDown = false; mode?.refresh() }
+            MotionEvent.ACTION_DOWN -> { downX = ev.x; downY = ev.y; fingerMoved = false }
+            MotionEvent.ACTION_MOVE -> if (!fingerMoved && movedPastSlop(downX, downY, ev.x, ev.y, touchSlop)) { fingerMoved = true; mode?.refresh() }
+            MotionEvent.ACTION_POINTER_DOWN -> if (!fingerMoved) { fingerMoved = true; mode?.refresh() }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (fingerMoved) { fingerMoved = false; mode?.refresh() }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -83,10 +111,10 @@ class ReaderWebView(context: Context) : WebView(context) {
             return ok
         }
 
-        /** Shows the card at the selection's place now, or hides it (finger down, hidden, nothing on screen). */
+        /** Shows the card at the selection's place now, or hides it (a finger moving, hidden, nothing on screen). */
         fun refresh() {
             if (finished) return
-            if (hidden || view.fingerDown || !view.isAttachedToWindow) { card.hide(); return }
+            if (hidden || view.fingerMoved || !view.isAttachedToWindow) { card.hide(); return }
             val r = Rect()
             (callback as? ActionMode.Callback2)?.onGetContentRect(this, view, r) ?: r.set(0, 0, view.width, view.height)
             if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "content rect $r view ${view.width}x${view.height}")
@@ -137,6 +165,12 @@ class ReaderWebView(context: Context) : WebView(context) {
     }
 }
 
+/** C-128: a finger that went down at ([x0], [y0]) and is now at ([x], [y]) has moved past [slop] px (it drags). */
+internal fun movedPastSlop(x0: Float, y0: Float, x: Float, y: Float, slop: Int): Boolean {
+    val dx = x - x0; val dy = y - y0
+    return dx * dx + dy * dy > slop.toFloat() * slop
+}
+
 /** As FloatingActionMode's limit: a longer hide is cut to this (the WebView repeats its hides while needed). */
 internal const val MAX_HIDE = 3_000L
 
@@ -147,7 +181,7 @@ internal const val MAX_HIDE = 3_000L
  * The WebView hides its menu for [defaultHide] while a handle is dragged or the page scrolls or flings, repeating the call
  * before it runs out; when the drag or scroll ends it asks for a short hide (300 ms) so the menu comes back after it. A
  * hide shorter than [defaultHide] is that "show again soon": the card shows now, as the finger lifts (C-126: within a frame
- * or two). The finger itself is tracked apart ([ReaderWebView.dispatchTouchEvent]); a handle's touches go to its own window.
+ * or two). A finger on the page is tracked apart ([ReaderWebView.dispatchTouchEvent]); a handle's touches go to its own window.
  */
 internal fun cardHideMs(requested: Long, defaultHide: Long): Long {
     val d = if (requested == ActionMode.DEFAULT_HIDE_DURATION.toLong()) defaultHide else requested

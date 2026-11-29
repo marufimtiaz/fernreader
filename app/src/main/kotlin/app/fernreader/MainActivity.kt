@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
         )
         // C-124: a text selection (EPUB or PDF) shows the controller's card; More lists the system text actions.
         controller.selectionCard.apps = textApps::get
+        controller.selectionCard.prepare = textApps::prefetch
         reader.selectionCard = controller.selectionCard
         pdfReader.selectionCard = controller.selectionCard
         val library = LibraryState(graph.library.libraryLive(graph.scans.state.map { it.found }), graph.library.failures(), graph.scans.state, graph.settings, graph.removal::remove, lifecycleScope,
@@ -671,6 +672,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         textApps.invalidate() // an app with a text action may have been installed or removed meanwhile
+        if (nav.top == Route.Reader) textApps.prefetch() // C-128: ready before the first card
         // Back from another app into the reader: the bars and flags as the reader wants them. Not on the library: its
         // window is the system default, and re-applying it on every hot start costs P-002 time.
         if (nav.top == Route.Reader) windowLook.reapply()

@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,13 +119,17 @@ data class SelectionCardUi(val anchor: CardAnchor, val apps: List<TextAppAction>
 
 /**
  * C-124: the selection card's state, fed by the view that owns the selection (the reader WebView or the PDF page view).
- * [show] when the selection settled (finger up) or came back to rest at a new place; [hide] while a handle is dragged or the
- * page moves (the card comes back as it was, the More list too); [close] when the selection ends. Main thread.
+ * [show] as soon as a long press selects text (C-128: the finger may still be down) or when the selection comes back to
+ * rest at a new place; [hide] while a finger grows the selection, a handle is dragged or the page moves (the card comes
+ * back as it was, the More list too); [close] when the selection ends. Main thread.
  */
 class SelectionCardModel(
     /** The installed system text actions, read when the card opens (the activity caches them). */
     var apps: () -> List<TextAppAction> = { emptyList() },
 ) {
+    /** C-128: the reader shows a book and no card was shown yet: [apps] may be read ahead (off the main thread). */
+    var prepare: () -> Unit = {}
+
     private val _ui = MutableStateFlow<SelectionCardUi?>(null)
     val ui: StateFlow<SelectionCardUi?> = _ui
 
@@ -248,6 +253,8 @@ private const val SwitchMs = 200
  * over [AppearMs]); it comes back after a handle drag from at least [AppearAlpha] too.
  */
 private const val AppearScale = 0.9f
+/** C-128: what the hidden card is composed with before the first selection (never placed). */
+private val Unshown = SelectionCardUi(CardAnchor(WindowRect(0, 0, 0, 0)), emptyList(), session = -1)
 private const val AppearAlpha = 0.4f
 
 /**
@@ -257,7 +264,11 @@ private const val AppearAlpha = 0.4f
  * cross-fades in while the card's size animates. Still otherwise.
  */
 @Composable
-fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: SelectionCardColors, actions: SelectionCardActions) {
+fun SelectionCardHost(
+    model: SelectionCardModel, lastColor: String, colors: SelectionCardColors, actions: SelectionCardActions,
+    /** C-128: the book's first page is on screen: the hidden card may be composed ahead of the first selection. */
+    ready: Boolean = true,
+) {
     val ui by model.ui.collectAsState()
     val more by model.more.collectAsState()
     val current = ui
@@ -267,6 +278,10 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
     // only places it, a frame without composing the buttons again
     var last by remember { mutableStateOf<SelectionCardUi?>(null) }
     SideEffect { if (current != null) { kept = current; last = current } }
+    // C-128: before the first selection the card is composed hidden once the book shows (a frame after it), so the first
+    // long press only places it (composing it then took about 100 ms on the emulator, more than the card's budget)
+    var warm by remember { mutableStateOf(false) }
+    LaunchedEffect(ready) { if (ready && !warm) { withFrameNanos { }; model.prepare(); warm = true } }
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(1f) }
     var appeared by remember { mutableIntStateOf(-1) }
@@ -286,7 +301,7 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
             kept = null
         }
     }
-    val u = current ?: kept ?: last ?: return
+    val u = current ?: kept ?: last ?: (if (warm) Unshown else return)
     val placed = current != null || kept != null
     // C-126: the frame that first shows the card draws it at the appear start already (the effect above snaps the
     // animations only after that frame's composition): seen at once, never a frame or two at alpha 0. Read in the layers.
@@ -332,7 +347,11 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, colors: Sele
                 }
             },
         ) { measurables, constraints ->
-            if (!placed) return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
+            if (!placed) {
+                // hidden: measured (at the screen's width) but not placed, so the next show only places it
+                if (u === Unshown) measurables.first { it.layoutId == "card" }.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight))
+                return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
+            }
             val ox = origin.x.roundToInt(); val oy = origin.y.roundToInt()
             val b = WindowRect(
                 ox + insets.getLeft(density, dir), oy + insets.getTop(density),
