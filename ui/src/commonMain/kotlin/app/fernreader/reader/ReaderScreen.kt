@@ -51,7 +51,8 @@ import app.fernreader.reader.controls.ReaderBottomBar
 import app.fernreader.reader.controls.ReaderTopBar
 import app.fernreader.reader.controls.BarSlide
 import app.fernreader.reader.settings.ReaderSheet
-import app.fernreader.reader.selection.HighlightColorRow
+import app.fernreader.reader.selection.SelectionCardActions
+import app.fernreader.reader.selection.SelectionCardHost
 import app.fernreader.reader.annotations.AnnotationSheetPanel
 import app.fernreader.reader.contents.HighlightsList
 import app.fernreader.reader.tabs.TabSwitcher
@@ -151,11 +152,13 @@ fun ReaderScreen(
             )
         }
         if (s.searchVisible && s.error == null) SearchPanel(c.searcher, onDismiss = c::hideSearch, pageOf = c::searchHitPage)
-        // F-060: after Highlight/Underline, one more tap gives the new annotation another of the six colours.
-        s.highlightPicker?.let { p ->
-            LaunchedEffect(p) { kotlinx.coroutines.delay(8_000); c.dismissHighlightPicker() } // it goes away on its own too
-            if (s.error == null) HighlightColorRow(p.color, c::recolorHighlight, Modifier.align(Alignment.BottomCenter))
-        }
+        // C-124: the card over a text selection (placed and hidden by the view that owns the selection).
+        if (s.error == null) SelectionCardHost(c.selectionCard, settings.highlightColor, remember(c) {
+            SelectionCardActions(
+                color = { c.highlightSelection(it) }, underline = c::underlineSelection, copy = c::copySelection,
+                search = c::searchSelection, share = c::shareSelection, app = c::processTextSelection,
+            )
+        })
         // F-061: the sheet of a tapped highlight (over the page, like the settings sheet).
         s.annotationSheet?.let { sh ->
             if (s.error == null) AnnotationSheetPanel(

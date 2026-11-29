@@ -334,7 +334,6 @@ class NavigationInBothFlowsTest(private val flow: Flow, private val chapters: Sc
         h.sc.onActivity { it.controller.highlightSelection() }
         val a = withTimeout(5_000) { graph.annotations.annotations(id).first { l -> l.any { it.id !in before } } }.first { it.id !in before }
         madeAnnotations += a.id
-        h.sc.onActivity { it.controller.dismissHighlightPicker() }
         assertEquals(word, a.text)
 
         h.startAt(p[p.size - 2])

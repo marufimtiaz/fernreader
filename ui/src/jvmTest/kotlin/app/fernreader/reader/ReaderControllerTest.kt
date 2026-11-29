@@ -1,5 +1,7 @@
 package app.fernreader.reader
 
+import app.fernreader.reader.selection.CardAnchor
+import app.fernreader.reader.selection.WindowRect
 import app.fernreader.core.epub.TextPos
 import app.fernreader.core.data.Annotation
 import app.fernreader.core.data.AnnotationPort
@@ -172,6 +174,8 @@ class ReaderControllerTest {
     private val annotationPort = FakeAnnotations()
     private class FakeTextActions : TextActions {
         val copied = mutableListOf<String>()
+        val processed = mutableListOf<Pair<String, String>>()
+        override fun processText(app: String, text: String) { processed += app to text }
         val shared = mutableListOf<String>()
         override fun copy(text: String) { copied += text }
         override fun share(text: String) { shared += text }
@@ -1282,7 +1286,6 @@ class ReaderControllerTest {
         assertEquals(library.knownBookId(ref), a.bookId)
         assertEquals(ToWeb.ClearSelection(), reader.sent.first())
         assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = a.id, cfi = "v:$selCfi", color = "yellow", style = "highlight"), reader.sent.last())
-        assertEquals(HighlightPicker(a.id, "yellow"), c.state.value.highlightPicker) // the colour row offers the other five
     }
 
     @Test fun underline_is_an_annotation_with_the_underline_style() = runTest(dispatcher) {
@@ -1293,31 +1296,51 @@ class ReaderControllerTest {
         assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = a.id, cfi = selCfi, color = "yellow", style = "underline"), reader.sent.last())
     }
 
-    @Test fun a_colour_from_the_row_recolours_the_new_highlight_and_becomes_the_next_default() = runTest(dispatcher) {
+    @Test fun a_colour_dot_highlights_in_that_colour_at_once_and_makes_it_the_last_used() = runTest(dispatcher) {
         val c = controller(); selected(c)
-        c.highlightSelection(); advanceUntilIdle()
-        val id = annotationPort.all.value.single().id
-        reader.sent.clear()
-        c.recolorHighlight("purple"); advanceUntilIdle()
-        assertEquals(listOf(Triple<String, String?, String?>(id, "purple", null)), annotationPort.updates)
-        assertEquals(ToWeb.AddAnnotation(sessionId = "s-1", id = id, cfi = selCfi, color = "purple", style = "highlight"), reader.sent.single())
-        assertNull(c.state.value.highlightPicker)
+        c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
+        c.highlightSelection("purple"); advanceUntilIdle()
+        val a = annotationPort.all.value.single()
+        assertEquals("purple", a.color)
+        assertEquals("highlight", a.style)
         assertEquals("purple", c.settings.value.highlightColor)
+        assertFalse(c.selectionCard.shown, "the card closes")
+        assertEquals(emptyList<Triple<String, String?, String?>>(), annotationPort.updates) // stored once, no recolour after
+        // Underline takes the last-used colour.
         reader.events.emit(selection(cfi = "epubcfi(/6/4!/4/8,/1:0,/1:3)")); advanceUntilIdle()
-        c.highlightSelection(); advanceUntilIdle()
-        assertEquals("purple", annotationPort.all.value.last().color)
+        c.underlineSelection(); advanceUntilIdle()
+        assertEquals("purple" to "underline", annotationPort.all.value.last().let { it.color to it.style })
     }
 
-    @Test fun back_or_a_tap_closes_the_colour_row_first() = runTest(dispatcher) {
-        val c = controller(); selected(c)
-        c.highlightSelection(); advanceUntilIdle()
+    @Test fun back_with_the_card_shown_ends_the_selection_and_closes_the_card() = runTest(dispatcher) {
+        val c = controller(); selected(c); reader.sent.clear()
+        c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
         assertTrue(c.backInside())
-        assertNull(c.state.value.highlightPicker)
-        reader.events.emit(selection(cfi = "epubcfi(/6/4!/4/8,/1:0,/1:3)")); advanceUntilIdle()
-        c.highlightSelection(); advanceUntilIdle()
-        reader.events.emit(FromWeb.Tap(sessionId = "s-1", x = 0.5, y = 0.5)); advanceUntilIdle()
-        assertNull(c.state.value.highlightPicker)
-        assertFalse(c.state.value.chromeVisible) // that tap only closed the row
+        assertFalse(c.selectionCard.shown)
+        assertEquals(listOf<ToWeb>(ToWeb.ClearSelection()), reader.sent)
+        assertTrue(c.state.value.open)
+    }
+
+    @Test fun a_page_turn_ends_the_selection_and_closes_the_card() = runTest(dispatcher) {
+        val c = controller(); selected(c); reader.sent.clear()
+        c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
+        c.turnPage(next = true)
+        assertFalse(c.selectionCard.shown)
+        assertEquals(listOf(ToWeb.ClearSelection(), ToWeb.Next()), reader.sent)
+    }
+
+    @Test fun the_selection_cleared_in_the_view_closes_the_card() = runTest(dispatcher) {
+        val c = controller(); selected(c)
+        c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
+        reader.events.emit(selection(text = "", cfi = null, index = -1)); advanceUntilIdle()
+        assertFalse(c.selectionCard.shown)
+    }
+
+    @Test fun a_system_text_action_gets_the_selected_text() = runTest(dispatcher) {
+        val c = controller(); selected(c); reader.sent.clear()
+        c.processTextSelection("com.example/.Translate"); advanceUntilIdle()
+        assertEquals(listOf("com.example/.Translate" to " quick\n brown "), textActions.processed) // exactly the selection
+        assertEquals(listOf<ToWeb>(ToWeb.ClearSelection()), reader.sent)
     }
 
     @Test fun without_a_selection_the_menu_actions_do_nothing() = runTest(dispatcher) {

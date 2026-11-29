@@ -90,6 +90,8 @@ fun interface BookFileCheck {
 interface TextActions {
     fun copy(text: String)
     fun share(text: String)
+    /** C-124 (3): the system text action [app] (a PROCESS_TEXT activity, as the card's More list names it) gets [text]. */
+    fun processText(app: String, text: String) {}
 }
 
 /** [chars]: canonical text length with whitespace runs as one; [images]: img/image/svg elements. */

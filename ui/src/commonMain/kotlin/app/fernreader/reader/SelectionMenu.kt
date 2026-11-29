@@ -1,11 +1,5 @@
 package app.fernreader.reader
 
-/**
- * F-060: the colour row shown after Highlight or Underline from the selection menu: the new annotation ([annotationId])
- * has [color]; picking another colour recolours it (all six colours within two taps) and makes it the next default.
- */
-data class HighlightPicker(val annotationId: String, val color: String)
-
 /** F-051: the selected text as a search query: trimmed, whitespace runs as one space, at most [SEARCH_CAP] chars. */
 fun selectionQuery(text: String): String = text.trim().replace(WHITESPACE, " ").take(SEARCH_CAP).trimEnd()
 

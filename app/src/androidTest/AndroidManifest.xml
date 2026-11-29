@@ -4,4 +4,14 @@
         <!-- C-049: run-wide test settings for every run, also a plain `am instrument` (SuiteSetup.kt) -->
         <meta-data android:name="listener" android:value="app.fernreader.SuiteSetup" />
     </instrumentation>
+    <application>
+        <!-- C-124 (3): a system text action for the selection card's More list (TextActionTestActivity) -->
+        <activity android:name="app.fernreader.reader.TextActionTestActivity" android:exported="true" android:label="C124 Test Action">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

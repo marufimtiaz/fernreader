@@ -6,11 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,7 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.fernreader.core.data.HighlightColors
 import app.fernreader.ui.Copy
@@ -42,31 +43,23 @@ object HighlightPalette {
     )
 }
 
-/**
- * Shown after Highlight or Underline from the selection menu: the new annotation already has [current]; one tap on
- * another swatch recolours it. Floats above the page's bottom margin, coloured by the reading theme.
- */
-@Composable
-fun HighlightColorRow(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        modifier.navigationBarsPadding().padding(bottom = 40.dp).semantics { contentDescription = Copy.highlightColors },
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp,
-    ) {
-        ColorSwatches(current, onPick, Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-    }
-}
-
 /** The six colour swatches in a row (48 dp targets); [current] is marked (ring, smaller dot, "selected"). */
 @Composable
-fun ColorSwatches(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+fun ColorSwatches(
+    current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, spacing: Dp = 2.dp,
+    /** RadioButton: a choice (the sheet). Button: each dot is an action, the marked one too (the selection card). */
+    role: Role = Role.RadioButton,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(spacing)) {
         for (id in HighlightColors.ALL) {
             val selected = id == current
             Box(
-                Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onPick(id) }
-                    .semantics { this.selected = selected; contentDescription = Copy.highlightColorName(id) },
+                // one accessibility node: its name, role, selected state and click (C-124 (5))
+                Modifier.size(48.dp).clip(CircleShape).clickable(role = role) { onPick(id) }
+                    .clearAndSetSemantics {
+                        this.selected = selected; contentDescription = Copy.highlightColorName(id); this.role = role
+                        onClick { onPick(id); true }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
