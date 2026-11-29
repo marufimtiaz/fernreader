@@ -205,4 +205,67 @@ class HighlightsTest {
             }
         }
     }
+
+    /**
+     * C-127 (2): a highlight across an existing one becomes one annotation (the earliest's id, one entry in the Highlights
+     * list) in the new colour, with the union's text, drawn once on the page without a reload; an underline over it is a
+     * separate layer and both stay.
+     */
+    @Test fun a_highlight_across_an_existing_one_becomes_one_and_an_underline_over_it_keeps_both(): Unit = runBlocking {
+        val wp = warAndPeace()
+        ActivityScenario.launch(MainActivity::class.java).use { sc ->
+            val hr = ReaderHarness(sc, this)
+            hr.ready()
+            val c = hr.a.controller
+            try {
+                hr.open(wp)
+                hr.tocJump("CHAPTER I"); hr.quiet()
+                val bookId = graph.library.knownBookId(SourceRef.File(wp.path))!!
+                for (a in rows(bookId)) graph.annotations.remove(a.id) // a clean book
+                hr.still()
+
+                val genoa = hr.annotate(bookId, "Genoa", "green", underline = false)
+                val index = sc.waitDrawn(genoa.id).index
+                hr.drain()
+                assertEquals("true", sc.js("window.__readerTest.selectSpan('Prince', 'Lucca')"))
+                val sel = hr.next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
+                val union = annotationText(sel.text)
+                assertEquals("Prince, so Genoa and Lucca", union)
+                hr.still(); shot("C127-merge-before.png")
+
+                sc.onActivity { it.controller.highlightSelection("blue") }
+                val merged = row(bookId) { l -> l.size == 1 && l.single().color == "blue" }.single()
+                assertEquals("the earliest keeps its id", genoa.id, merged.id)
+                assertEquals(genoa.createdAt, merged.createdAt)
+                assertEquals("the union's text", union, merged.text)
+                val d = sc.waitDrawn(merged.id) { it.text != null && annotationText(it.text) == union && it.overlay != null }
+                assertTrue("overlay covers the union: ${d.overlay} vs ${d.range}", d.overlay!!.covers(d.range!!))
+                assertEquals("one drawing on the page", 1, sc.js("window.__readerTest.overlayCount($index)").toInt())
+                hr.still(); shot("C127-merge-after.png")
+
+                // The Highlights tab: one entry, the union's text, the new colour.
+                sc.onActivity { it.controller.showToc(); it.controller.selectContentsTab(ContentsTab.Highlights) }
+                assertTrue("the merged entry in the list", dev.wait(Until.hasObject(By.textContains("so Genoa and Lucca")), 5_000))
+                assertEquals(1, dev.findObjects(By.desc(Copy.removeHighlightFromList)).size)
+                assertEquals(listOf(merged.id to "blue"), c.state.value.annotations.map { it.id to it.color })
+                delay(500); shot("C127-highlight-list.png")
+                sc.onActivity { it.controller.hideToc() }
+                withTimeout(5_000) { c.state.first { !it.tocVisible } }
+                hr.still()
+
+                // An underline over the highlight: its own layer, both stay and both are drawn.
+                val lucca = hr.annotate(bookId, "Lucca", "blue", underline = true)
+                sc.waitDrawn(lucca.id); sc.waitDrawn(merged.id)
+                assertEquals(listOf(merged.id to "highlight", lucca.id to "underline"), rows(bookId).map { it.id to it.style }.sortedBy { it.second })
+                assertEquals(2, sc.js("window.__readerTest.overlayCount($index)").toInt())
+                hr.still(); shot("C127-underline-over-highlight.png")
+            } finally {
+                dev.pressBack(); hr.still()
+                graph.library.knownBookId(SourceRef.File(wp.path))?.let { id -> for (a in rows(id)) graph.annotations.remove(a.id) }
+                sc.onActivity { it.controller.updateSettings { ReaderSettings() } }
+                hr.a.settingsStored()
+                hr.stop()
+            }
+        }
+    }
 }

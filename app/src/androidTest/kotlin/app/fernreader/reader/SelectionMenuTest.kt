@@ -188,10 +188,9 @@ class SelectionMenuTest {
             assertTrue("$l shows no text", o.text.isNullOrEmpty() && o.findObjects(By.textStartsWith("")).all { it.text.isNullOrEmpty() })
         }
         assertTrue("no text in the card: ${card().findObjects(By.textStartsWith("")).map { it.text }}", card().findObjects(By.textStartsWith("")).all { it.text.isNullOrEmpty() })
-        // C-125 (2): one row; at most about 60 % of the C-124 card's height (two 48 dp rows and padding: 104 dp).
-        val dot = button(Copy.highlightColorName("yellow")).visibleBounds
-        assertEquals("one row: Copy level with the dots", dot.centerY(), button(Copy.selCopy).visibleBounds.centerY())
-        assertTrue("card ${box.height()} px (${box.height() / density} dp), at most 60 % of $C124_CARD_DP dp", box.height() <= 0.6 * C124_CARD_DP * density)
+        // C-127 (1): always two compact rows (about 44 dp each).
+        assertTwoRows(box)
+        shot("C127-card-light.png")
         assertFalse("the card does not cover the word: card $box, word $word", Rect.intersects(box, word))
         assertFalse("selection still there with the card open", sc.selectionText().isNullOrEmpty())
         button(Copy.selCopy).click()
@@ -201,8 +200,25 @@ class SelectionMenuTest {
         assertTrue("the card closes", cardGone())
     }
 
-    /** C-124's card height on this screen (two 48 dp rows and 4 dp padding above and below), the C-125 measure. */
-    private val C124_CARD_DP = 104
+    /**
+     * C-127 (1): the card [box] has two rows about 44 dp high: the six dots and Underline level in the first; Copy, Search,
+     * Share and More level in the second, under the first and spread evenly (equal gaps, within a few px).
+     */
+    private fun assertTwoRows(box: Rect) {
+        val density = inst.targetContext.resources.displayMetrics.density
+        val dots = app.fernreader.core.data.HighlightColors.ALL.map { button(Copy.highlightColorName(it)).visibleBounds }
+        val under = button(Copy.selUnderline).visibleBounds
+        val second = listOf(Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore).map { button(it).visibleBounds }
+        for (b in dots + under) assertEquals("row 1 level: $b", dots[0].centerY(), b.centerY())
+        for (b in second) assertEquals("row 2 level: $b", second[0].centerY(), b.centerY())
+        val step = second[0].centerY() - dots[0].centerY()
+        assertTrue("rows about 44 dp apart: ${step / density} dp", step >= (40 * density).toInt() && step <= (48 * density).toInt())
+        assertTrue("card about two 44 dp rows: ${box.height() / density} dp", box.height() >= (84 * density).toInt() && box.height() <= (100 * density).toInt())
+        val left = dots.first().left; val right = under.right
+        assertTrue("row 2 under row 1: $second within [$left, $right]", second.all { it.left >= left - 1 && it.right <= right + 1 })
+        val gaps = listOf(second[0].left - left) + second.zipWithNext { a, b -> b.left - a.right } + listOf(right - second.last().right)
+        assertTrue("spread evenly: gaps $gaps px", gaps.max() - gaps.min() <= 3)
+    }
 
     @Test fun a_colour_dot_highlights_in_that_colour_in_one_tap(): Unit = run { hr, sc ->
         val bookId = graph.library.knownBookId(SourceRef.File(warAndPeace().path))!!
@@ -319,23 +335,23 @@ class SelectionMenuTest {
         assertNull(sc.selectionText())
     }
 
-    /** C-125 (2): too narrow for one row (360 dp), the card wraps into two: colours and Underline, then the rest. */
-    @Test fun on_a_narrow_screen_the_card_wraps_into_two_rows() {
+    /** C-127 (1): two rows on Dark too (screenshot). */
+    @Test fun the_card_has_two_rows_in_dark(): Unit = run({ it.copy(theme = ReadingThemeId.DARK) }) { hr, _ ->
+        hr.longPress("Prince")
+        assertTwoRows(cardBounds())
+        shot("C127-card-dark.png")
+    }
+
+    /** C-127 (1): two rows on a narrow (360 dp) screen as well, inside it. */
+    @Test fun on_a_narrow_screen_the_card_keeps_its_two_rows() {
         shell("wm density 480") // 1080 px at 3.0: 360 dp
         try {
             run { hr, _ ->
                 hr.longPress("Prince")
                 val b = cardBounds()
-                shot("C125-narrow.png")
-                val dot = button(Copy.highlightColorName("yellow")).visibleBounds
-                val under = button(Copy.selUnderline).visibleBounds
-                val copy = button(Copy.selCopy).visibleBounds
-                assertEquals("Underline with the colours", dot.centerY(), under.centerY())
-                val d0 = inst.targetContext.resources.displayMetrics.density
-                assertTrue("Copy on a second row: dot $dot, copy $copy", copy.centerY() - dot.centerY() >= (40 * d0).toInt())
+                shot("C127-card-narrow.png")
+                assertTwoRows(b)
                 assertTrue("inside the screen: $b", b.left >= 0 && b.right <= dev.displayWidth)
-                val d = inst.targetContext.resources.displayMetrics.density
-                assertTrue("targets at this density: copy $copy, dot $dot", copy.width() >= (40 * d).toInt() - 1 && copy.height() >= (40 * d).toInt() - 1 && dot.width() >= (28 * d).toInt() - 1)
             }
         } finally { shell("wm density reset") }
     }
