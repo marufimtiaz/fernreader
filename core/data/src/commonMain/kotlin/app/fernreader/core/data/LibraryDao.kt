@@ -284,6 +284,15 @@ abstract class LibraryDao {
     )
     abstract suspend fun coverJobs(): List<CoverJob>
     @Query("SELECT coverThumb FROM book WHERE coverThumb IS NOT NULL AND coverThumb != ''") abstract suspend fun coverPaths(): List<String>
+
+    /** C-123 (3): the PDFs' titles with each of their local files, for the scan to replace placeholder titles already stored. */
+    @Query(
+        "SELECT b.id AS bookId, b.title AS title, f.path AS path FROM book b JOIN book_file f ON f.bookId = b.id " +
+            "WHERE b.format = 'pdf' AND b.deleted = 0 AND substr(f.path, 1, 1) = '/'",
+    )
+    abstract suspend fun pdfTitles(): List<PdfTitleRow>
+    @Query("UPDATE book SET title = :title, sortTitle = :sortTitle, titleDirection = :dir, updatedAt = :now WHERE id = :id")
+    abstract suspend fun setTitle(id: String, title: String, sortTitle: String, dir: String, now: Long)
     @Query("UPDATE book SET coverThumb = :thumb WHERE id = :id") abstract suspend fun setCover(id: String, thumb: String?)
     @Query("UPDATE book SET deleted = 1, updatedAt = :now WHERE id = :id") protected abstract suspend fun tombstone(id: String, now: Long)
     @Query("DELETE FROM book_file WHERE bookId = :id") protected abstract suspend fun deleteFiles(id: String)
@@ -329,5 +338,7 @@ data class LibraryRow(
 )
 
 data class BookActivityRow(val bookId: String, val fraction: Double?, val annotated: Boolean, val bookmarked: Boolean)
+
+data class PdfTitleRow(val bookId: String, val title: String, val path: String)
 
 data class CoverJob(val bookId: String, val path: String, val format: String = BookFormat.EPUB)

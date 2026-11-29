@@ -63,6 +63,26 @@ class ScannerPdfTest {
         assertEquals(setOf(BookFormat.PDF), repo.coverJobs().map { it.format }.toSet())
     }
 
+    @Test fun placeholder_metadata_titles_give_the_file_name() = runBlocking { // C-123 (3)
+        pdf("Download/Ek Nojore Quran.pdf", TestPdfs.bytes(title = "Scanned Image"))
+        pdf("Download/thesis.pdf", TestPdfs.bytes(id = "42", title = "Microsoft Word - thesis.docx"))
+        scan()
+        assertEquals(setOf("Ek Nojore Quran", "thesis"), library().map { it.title }.toSet())
+    }
+
+    @Test fun a_placeholder_title_stored_before_the_rule_is_replaced_on_the_next_scan_without_reading_the_file() = runBlocking {
+        pdf("Download/Ek Nojore Quran.pdf", TestPdfs.bytes(title = "Kept"))
+        pdf("Download/real.pdf", TestPdfs.bytes(id = "42", title = "A Real Title"))
+        scan()
+        val old = library().first { it.title == "Kept" }
+        db.libraryDao().setTitle(old.id, "Scanned Image", "scanned image", "auto", clock.now()) // as an earlier version stored it
+        val readsBefore = reads.get()
+        scan()
+        assertEquals(readsBefore, reads.get()) // unchanged files: no PDF opened
+        assertEquals(setOf("Ek Nojore Quran", "A Real Title"), library().map { it.title }.toSet())
+        assertEquals("ek nojore quran", db.libraryDao().byId(old.id)!!.sortTitle)
+    }
+
     @Test fun password_protected_and_damaged_pdfs_are_failures_with_their_reasons() = runBlocking {
         pdf("Download/locked.pdf", TestPdfs.bytes(title = "Locked", encrypted = true))
         pdf("Download/broken.pdf", "this is not a pdf".toByteArray())

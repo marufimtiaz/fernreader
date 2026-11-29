@@ -30,9 +30,31 @@ fun PdfEngine.metadataReader(): PdfMetadataReader = PdfMetadataReader { path ->
     }
 }
 
-/** C-118 (1): title and author from the PDF's metadata, else the file name. */
+/**
+ * C-118 (1): title and author from the PDF's metadata, else the file name. C-123 (3): a title that a scanner or converter
+ * wrote as a placeholder ([isPlaceholder]) counts as missing.
+ */
 object PdfTitles {
-    fun title(meta: PdfMetadata, path: String): String = clean(meta.title) ?: fileName(path)
+    fun title(meta: PdfMetadata, path: String): String = clean(meta.title)?.takeUnless { isPlaceholder(it, path) } ?: fileName(path)
+
+    /**
+     * C-123 (3): whether [title] is a generic placeholder rather than the document's title (case-insensitive): "Untitled",
+     * "Document", "Scanned Image" and the like (optionally numbered), an Office printer's "Microsoft Word - …", or a file
+     * name with a document or image extension (this file's own name among them). The file name without its extension,
+     * what the fallback gives, is never one.
+     */
+    fun isPlaceholder(title: String, path: String): Boolean {
+        val t = title.trim().lowercase()
+        if (t.isEmpty() || t == fileName(path).lowercase()) return false
+        return GENERIC.matches(t) || OFFICE.containsMatchIn(t) || FILE_NAME.matches(t)
+    }
+
+    private val GENERIC = Regex(
+        "(untitled|untitled document|no title|title|document|new document|doc|scan|scanned|scanned image|scanned document|" +
+            "image|pdf|unknown)[ _-]?\\d*",
+    )
+    private val OFFICE = Regex("^microsoft (word|powerpoint|excel|office word)( -|-|:)")
+    private val FILE_NAME = Regex(".*\\S\\.(pdf|docx?|odt|rtf|txt|pptx?|xlsx?|html?|ps|indd|tex|dvi|tiff?|jpe?g|png|bmp|gif)")
 
     /** The author as one entry (the Author field is free text; it is not split). Empty when there is none. */
     fun authors(meta: PdfMetadata): List<String> = listOfNotNull(clean(meta.author))

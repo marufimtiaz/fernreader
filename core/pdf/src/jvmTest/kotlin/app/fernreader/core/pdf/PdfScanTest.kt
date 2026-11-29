@@ -3,8 +3,10 @@ package app.fernreader.core.pdf
 import app.fernreader.core.epub.zip.ByteArraySource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PdfScanTest {
     @Test fun title_and_author_from_metadata() {
@@ -18,6 +20,29 @@ class PdfScanTest {
         assertEquals("notes.v2", PdfTitles.title(PdfMetadata(title = " \t\u0000"), "/x/notes.v2.PDF"))
         assertEquals(emptyList(), PdfTitles.authors(PdfMetadata(author = "")))
         assertEquals(emptyList(), PdfTitles.authors(PdfMetadata(author = null)))
+    }
+
+    @Test fun placeholder_titles_fall_back_to_the_file_name() { // C-123 (3)
+        val path = "/sdcard/Download/Ek Nojore Quran.pdf"
+        for (t in listOf(
+            "Scanned Image", "scanned image 3", "SCANNED DOCUMENT", "Untitled", "untitled-2", "Untitled document", "Document",
+            "Document1", "New Document", "Microsoft Word - Thesis final.docx", "Microsoft PowerPoint - deck", "Title", "No title",
+            "Ek Nojore Quran.pdf", "report_v2.docx", "C:\\Users\\a\\notes.doc", "IMG_0042.jpg", "scan0001.tif", "Scan", "untitled.pdf",
+        )) assertEquals("Ek Nojore Quran", PdfTitles.title(PdfMetadata(title = t), path), t)
+    }
+
+    @Test fun real_titles_are_kept() { // C-123 (3): not mistaken for placeholders
+        for (t in listOf(
+            "Documents of the Revolution", "Untitled Love Poems", "The Scanned Image Problem", "Node.js in Action", "ASP.NET Core",
+            "Word Power Made Easy", "Document Engineering", "Title IX Explained", "Version 2.0",
+        )) assertEquals(t, PdfTitles.title(PdfMetadata(title = t), "/x/some-file.pdf"), t)
+    }
+
+    @Test fun placeholder_rule() {
+        assertTrue(PdfTitles.isPlaceholder("untitled", "/x/a.pdf"))
+        assertTrue(PdfTitles.isPlaceholder("A.PDF", "/x/a.pdf"))
+        assertFalse(PdfTitles.isPlaceholder("a", "/x/a.pdf")) // the file name itself, without extension: what the fallback gives
+        assertFalse(PdfTitles.isPlaceholder("Moby-Dick", "/x/a.pdf"))
     }
 
     @Test fun document_id_is_the_first_id_element() {

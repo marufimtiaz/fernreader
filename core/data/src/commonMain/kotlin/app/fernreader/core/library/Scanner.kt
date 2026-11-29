@@ -102,6 +102,7 @@ class Scanner(
             }
             // The walk completed (a cancellation throws out of coroutineScope above): now prune what was not seen.
             dao.markSeen(unchanged, unchangedFailures, scanId)
+            if (pdf != null) fixPlaceholderTitles()
             val prefix = when (scope) { ScanScope.Everywhere -> walker.root; is ScanScope.Folder -> scope.path }.trimEnd('/') + "/"
             // Before pruning: the files that went missing are what tells a moved separate copy from a new identical file.
             for ((key, group) in copies.groupBy { it.identityKey }) {
@@ -122,6 +123,19 @@ class Scanner(
         class Book(val book: ScannedBook) : Loaded
         class Failure(val reason: FailReason) : Loaded
         data object Unreadable : Loaded
+    }
+
+    /**
+     * C-123 (3): PDFs listed before the placeholder rule keep the title their metadata gave until the file changes; their
+     * stored title is checked here instead (no file is read) and a placeholder is replaced by the file name.
+     */
+    private suspend fun fixPlaceholderTitles() {
+        val dao = db.libraryDao()
+        for ((id, rows) in dao.pdfTitles().groupBy { it.bookId }) {
+            val row = rows.firstOrNull { PdfTitles.isPlaceholder(it.title, it.path) } ?: continue
+            val title = PdfTitles.fileName(row.path)
+            dao.setTitle(id, title, MetadataReader.sortKey(title), if (MetadataReader.isRtl(title)) "rtl" else "auto", clock.now())
+        }
     }
 
     private suspend fun loadPdf(f: FoundFile, reader: PdfMetadataReader): Loaded {
