@@ -20,7 +20,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.fernreader.core.data.HighlightColors
@@ -43,13 +45,21 @@ object HighlightPalette {
 
 /** The six colour swatches in a row (48 dp targets); [current] is marked (ring, smaller dot, "selected"). */
 @Composable
-fun ColorSwatches(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, spacing: Dp = 2.dp) {
+fun ColorSwatches(
+    current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, spacing: Dp = 2.dp,
+    /** RadioButton: a choice (the sheet). Button: each dot is an action, the marked one too (the selection card). */
+    role: Role = Role.RadioButton,
+) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(spacing)) {
         for (id in HighlightColors.ALL) {
             val selected = id == current
             Box(
-                Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.RadioButton) { onPick(id) }
-                    .semantics { this.selected = selected; contentDescription = Copy.highlightColorName(id) },
+                // one accessibility node: its name, role, selected state and click (C-124 (5))
+                Modifier.size(48.dp).clip(CircleShape).clickable(role = role) { onPick(id) }
+                    .clearAndSetSemantics {
+                        this.selected = selected; contentDescription = Copy.highlightColorName(id); this.role = role
+                        onClick { onPick(id); true }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

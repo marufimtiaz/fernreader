@@ -218,7 +218,7 @@ fun SelectionCardHost(model: SelectionCardModel, lastColor: String, actions: Sel
 private fun CardRows(lastColor: String, showMore: Boolean, actions: SelectionCardActions, onMore: () -> Unit) {
     Column(Modifier.width(IntrinsicSize.Max).padding(horizontal = 4.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ColorSwatches(lastColor, actions.color, spacing = 0.dp)
+            ColorSwatches(lastColor, actions.color, spacing = 0.dp, role = Role.Button)
             CardButton(Icons.Filled.FormatUnderlined, null, Copy.selUnderline, actions.underline, Modifier.size(48.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

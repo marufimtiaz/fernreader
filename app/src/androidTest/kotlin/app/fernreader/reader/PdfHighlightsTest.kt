@@ -289,7 +289,7 @@ class PdfHighlightsTest {
         val word = h.screenRect(0, box)
         assertTrue("above the word (room above it on a fitted page): card $b, word $word", b.bottom <= word.top)
         for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore)) button(l)
-        assertTrue("pink (last used) is marked", button(Copy.highlightColorName("pink")).isSelected)
+        assertTrue("pink (last used) is marked and still a button", button(Copy.highlightColorName("pink")).let { it.isChecked && it.isClickable })
         button(Copy.selUnderline).click()
         val id = h.bookId(paper)
         val a = h.within("the stored underline") { graph.annotations.annotations(id).first { it.isNotEmpty() } }.single()
@@ -302,8 +302,9 @@ class PdfHighlightsTest {
     @Test fun the_card_hides_while_a_handle_is_dragged_and_comes_back_at_the_new_place() = run { h ->
         h.open(paper)
         val text = withDoc(paper) { it.text(0) }
-        val second = text.indexOf("Second"); val words = text.indexOf("words")
-        val secondBox = withDoc(paper) { it.box(0, second, second + 6) }
+        // mid-line words: a handle at the screen's left edge is in the contents panel's edge strip
+        val second = text.indexOf("ends"); val words = text.indexOf("page")
+        val secondBox = withDoc(paper) { it.box(0, second, second + 4) }
         val wordsFirst = withDoc(paper) { it.box(0, words, words + 1) }
         val firstChar = withDoc(paper) { it.box(0, second, second + 1) }
         h.drain()
@@ -327,7 +328,7 @@ class PdfHighlightsTest {
         delay(120)
         inject(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, to.x, to.y, 0))
         val grown = h.selection()
-        assertTrue("grown up to \"words\": ${grown.text}", grown.text.startsWith("words") && grown.text.endsWith("Second"))
+        assertTrue("grown up to \"page\": ${grown.text}", grown.text.startsWith("page") && grown.text.endsWith("ends"))
         val after = cardBounds()
         assertTrue("the card came back higher, with the selection's new top: before $before, after $after", after.top < before.top)
         assertTrue("clear of the selection", !Rect.intersects(after, h.screenRect(0, wordsFirst)))
@@ -335,13 +336,23 @@ class PdfHighlightsTest {
 
     @Test fun near_the_top_of_the_screen_the_card_goes_below_the_selection_and_its_handles() = run({ it.copy(flow = Flow.SCROLLED) }) { h ->
         h.open(paper)
-        // page 1's first line just under the screen's top
-        h.onMain { h.view.goTo(PdfLocator.Position(0, 1.0, 0.0, 0.1)) }
-        h.relocate()
+        // page 1's first line panned up to just under the screen's top (a slow drag: no fling)
         val text = withDoc(paper) { it.text(0) }
         val words = text.indexOf("words")
         val box = withDoc(paper) { it.box(0, words, words + 5) }
+        val (sx0, sy0) = h.screen()
+        val dy = h.screenRect(0, box).top - (sy0 + 60)
+        val vh0 = h.onMain { h.view.height }
+        val x0 = sx0 + 540f; val y0 = sy0 + vh0 * 0.85f
+        val down = SystemClock.uptimeMillis()
+        inject(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x0, y0, 0))
+        for (i in 1..30) { delay(16); inject(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x0, y0 - dy * i / 30f, 0)) }
+        delay(300)
+        inject(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x0, y0 - dy, 0))
+        h.relocate()
+        delay(300)
         val word = h.screenRect(0, box)
+        assertTrue("the line near the top: $word", word.top < sy0 + 200)
         h.drain()
         longPress(h.at(0, box))
         h.selection()

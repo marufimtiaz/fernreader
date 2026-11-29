@@ -184,7 +184,7 @@ class SelectionMenuTest {
         val before = graph.annotations.annotations(bookId).first().size
         val sel = hr.longPress("Prince")
         card()
-        assertTrue("yellow (the default) is marked", button(Copy.highlightColorName("yellow")).isSelected)
+        button(Copy.highlightColorName("yellow")).let { o -> assertTrue("yellow (the default) is marked: checked=${o.isChecked} clickable=${o.isClickable}", o.isChecked && o.isClickable) }
         button(Copy.highlightColorName("green")).click()
         val rows = withTimeout(5_000) { graph.annotations.annotations(bookId).first { it.size == before + 1 } }
         val a = rows.last { it.text == "Prince" }
@@ -207,8 +207,8 @@ class SelectionMenuTest {
         val before = graph.annotations.annotations(bookId).first().size
         hr.longPress("Prince")
         card()
-        assertTrue("blue (last used) is marked", button(Copy.highlightColorName("blue")).isSelected)
-        assertFalse(button(Copy.highlightColorName("yellow")).isSelected)
+        assertTrue("blue (last used) is marked and still a button", button(Copy.highlightColorName("blue")).let { it.isChecked && it.isClickable })
+        assertFalse(button(Copy.highlightColorName("yellow")).isChecked)
         button(Copy.selUnderline).click()
         val a = withTimeout(5_000) { graph.annotations.annotations(bookId).first { it.size == before + 1 } }.last { it.text == "Prince" }
         assertEquals("underline", a.style)
@@ -285,7 +285,10 @@ class SelectionMenuTest {
         val to = android.graphics.Point(from.x + (a.second.left - bRect.left), from.y + (a.second.top - bRect.top))
         hr.drain()
         assertTrue(dev.drag(from.x, from.y, to.x, to.y, 40))
-        val grown = hr.next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null && it.cfi != sel.cfi } }
+        hr.next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null && it.cfi != sel.cfi } }
+        delay(800) // the last report after the finger lifted
+        hr.drain()
+        val grown = FromWeb.Selection(sessionId = "", text = sc.selectionText().orEmpty())
         assertTrue("the selection grew up to the line of \"${a.first}\": \"${grown.text}\"", grown.text.trim().endsWith(b.first) && grown.text.length > sel.text.length + 5)
         delay(600) // the WebView shows its (our) mode again 300 ms after the drag
         val after = cardBounds()
@@ -300,22 +303,35 @@ class SelectionMenuTest {
         return try { a.getDrawable(0)?.intrinsicHeight ?: 60 } finally { a.recycle() }
     }
 
-    @Test fun the_card_is_above_a_word_with_room_above_and_below_one_at_the_top_of_the_page(): Unit = run { hr, _ ->
+    @Test fun the_card_is_above_a_word_with_room_above_it(): Unit = run { hr, _ ->
         val on = hr.words(*candidates)
-        val topWord = on.first()
-        hr.longPress(topWord.first)
-        val atTop = cardBounds()
-        val word = hr.wordOnScreen(topWord.first)!!
-        val roomAbove = word.top - safeTop()
-        dev.pressBack(); assertTrue(cardGone())
-        val low = on.last()
-        assertTrue("a word with room for the card above it: $on", low.second.top - safeTop() > atTop.height() * 3 / 2)
-        hr.longPress(low.first)
-        val atLow = cardBounds()
-        val lw = hr.wordOnScreen(low.first)!!
-        assertTrue("above the lower word: card $atLow, word $lw", atLow.bottom <= lw.top)
-        // and the word at the top had too little room above it (the page's first line)
-        assertTrue("the top word's card went below it (room above $roomAbove px, card ${atTop.height()} px)", atTop.top >= word.bottom)
+        for (w in listOf(on.first(), on.last())) {
+            hr.longPress(w.first)
+            val b = cardBounds()
+            val r = hr.wordOnScreen(w.first)!!
+            if (r.top - safeTop() > b.height() + b.height() / 4) assertTrue("above \"${w.first}\": card $b, word $r", b.bottom <= r.top)
+            else assertTrue("below \"${w.first}\": card $b, word $r", b.top >= r.bottom)
+            dev.pressBack(); assertTrue(cardGone())
+        }
+        val low = on.last().second
+        assertTrue("the lower word had room above it: $on", low.top - safeTop() > 600)
+    }
+
+    /** Scrolled flow, the word scrolled up to just under the top: no room above, so the card goes below it and its handles. */
+    @Test fun near_the_top_of_the_screen_the_card_goes_below_the_selection(): Unit = run({ it.copy(flow = Flow.SCROLLED) }) { hr, _ ->
+        val w0 = hr.wordOnScreen("Prince")!!
+        val dy = w0.top - (safeTop() + 40)
+        if (dy > 0) {
+            val x = dev.displayWidth / 2; val y0 = dev.displayHeight * 3 / 4
+            dev.swipe(x, y0, x, y0 - dy, 200) // slow: no fling
+            hr.quiet()
+        }
+        val w = hr.wordOnScreen("Prince")!!
+        hr.longPress("Prince")
+        val b = cardBounds()
+        assertTrue("too little room above \"Prince\" (${w.top - safeTop()} px) for the card (${b.height()} px)", w.top - safeTop() < b.height())
+        assertTrue("below the word: card $b, word $w", b.top >= w.bottom + handleHeight() / 2)
+        assertTrue("inside the screen", b.bottom <= dev.displayHeight && b.left >= 0 && b.right <= dev.displayWidth)
     }
 
     private fun safeTop(): Int {

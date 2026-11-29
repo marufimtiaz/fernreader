@@ -88,7 +88,7 @@ class ReaderWebView(context: Context) : WebView(context) {
             if (hidden || view.fingerDown || !view.isAttachedToWindow) { card.hide(); return }
             val r = Rect()
             (callback as? ActionMode.Callback2)?.onGetContentRect(this, view, r) ?: r.set(0, 0, view.width, view.height)
-            if (Log.isLoggable("EPRSEL", Log.DEBUG)) Log.d("EPRSEL", "content rect $r view ${view.width}x${view.height}")
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "content rect $r view ${view.width}x${view.height}")
             // the part of the selection on screen (scrolled flow: it may run past the view's edges)
             if (!r.intersect(0, 0, view.width, view.height)) { card.hide(); return }
             val loc = IntArray(2)
@@ -132,6 +132,8 @@ class ReaderWebView(context: Context) : WebView(context) {
         companion object {
             /** As FloatingActionMode's limit: a longer hide is cut to this (the WebView repeats its hides while needed). */
             const val MAX_HIDE = 3_000L
+            /** Diagnostics: `setprop log.tag.EPRSEL DEBUG`. */
+            const val TAG = "EPRSEL"
         }
     }
 }
