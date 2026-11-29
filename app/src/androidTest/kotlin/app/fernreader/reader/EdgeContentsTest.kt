@@ -457,7 +457,7 @@ class EdgeContentsTest {
             assertTrue("in from the right: $inn", inn.inBetween())
             awaitPanelOpen()
             inst.uiAutomation.clearCache()
-            dev.findObject(By.text(Copy.close)).visibleCenter.let { dev.click(it.x, it.y) } // a node can go stale in a slide
+            dev.findObject(By.desc(Copy.close)).visibleCenter.let { dev.click(it.x, it.y) } // a node can go stale in a slide
             val out = sampleLeft(3_300)
             assertFalse(h.tocOpen)
             assertTrue("out to the right: $out", out.inBetween())

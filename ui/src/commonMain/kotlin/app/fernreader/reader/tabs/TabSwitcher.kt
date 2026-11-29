@@ -1,6 +1,13 @@
 package app.fernreader.reader.tabs
 
 import androidx.compose.foundation.background
+import kotlin.math.max
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import app.fernreader.library.BookCover
 import app.fernreader.ui.BarIcon
 import app.fernreader.ui.Copy
-import app.fernreader.ui.IconLabel
+import app.fernreader.ui.PanelBar
+import app.fernreader.ui.PanelTextAction
+import app.fernreader.ui.PanelTitle
 import app.fernreader.ui.theme.AppIcons
 
 /** C-122: what the reader screen needs for tabs: the set, the books' details, and what the switcher's actions do (the app). */
@@ -80,11 +87,10 @@ fun TabSwitcher(
     val list = rememberLazyListState(initialFirstVisibleItemIndex = tabs.tabs.indexOfFirst { it.key == current }.coerceAtLeast(0))
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BarIcon(AppIcons.Back, Copy.back, onClick = onDismiss)
-                Text(Copy.openBooks, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = onCloseAll, enabled = tabs.tabs.isNotEmpty()) { IconLabel(AppIcons.Close, Copy.closeAllTabs) }
-            }
+            PanelBar(
+                onClose = onDismiss, navIcon = AppIcons.Back, navLabel = Copy.back, // back to the reader
+                actions = { PanelTextAction(Copy.closeAllTabs, enabled = tabs.tabs.isNotEmpty(), onClick = onCloseAll) },
+            ) { PanelTitle(Copy.openBooks) }
             LazyColumn(Modifier.fillMaxSize(), state = list) {
                 items(tabs.tabs, key = { it.key }) { tab ->
                     val d by produceState<TabDetails?>(null, tab.key, tab.bookId) { value = runCatching { details(tab) }.getOrNull() }
@@ -120,10 +126,27 @@ private fun TabEntry(tab: OpenTab, d: TabDetails?, fraction: Double?, isCurrent:
                 if (isCurrent) Text(Copy.currentTab, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 if (fraction != null) {
                     Text(Copy.tabProgress(fraction), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    LinearProgressIndicator(progress = { fraction.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(0.6f))
+                    TabProgressBar(fraction, Modifier.fillMaxWidth(0.6f))
                 }
             }
             BarIcon(AppIcons.Close, Copy.closeTab(title), onClick = close)
         }
+    }
+}
+
+/**
+ * C-123 (1): a tab's progress, a thin bar: the whole track in a quiet colour (visible on the current tab's tinted row too,
+ * where Material's default track colour is the row's own), the read part from its start; no gap and no end dot, so a low
+ * value is a short bar, not two dots. Its semantics are a progress bar's.
+ */
+@Composable
+internal fun TabProgressBar(fraction: Double, modifier: Modifier = Modifier) {
+    val f = fraction.toFloat().coerceIn(0f, 1f)
+    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    val bar = MaterialTheme.colorScheme.primary
+    Canvas(modifier.height(4.dp).semantics { progressBarRangeInfo = ProgressBarRangeInfo(f, 0f..1f) }) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(track, cornerRadius = r)
+        if (f > 0f) drawRoundRect(bar, size = Size(max(size.width * f, size.height), size.height), cornerRadius = r)
     }
 }
