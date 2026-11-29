@@ -20,6 +20,7 @@ import app.fernreader.core.pdf.PdfRect
 import app.fernreader.core.pdf.TestPdfs
 import app.fernreader.pdf.PdfiumEngine
 import app.fernreader.reader.bridge.FromWeb
+import app.fernreader.reader.selection.SelectionCardUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -40,11 +41,18 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * C-126: the selection card shows at once when the finger lifts, after a long press and after a handle drag, in EPUB
- * (paged and scrolled) and PDF, and stays hidden while the handle moves. Touches are injected with known event times; the
- * time measured is from the finger-up event to the first frame that draws the card at [SEEN_ALPHA] or more (the card
- * model's test hook, called from its layer). Three tries per case: the median must be within [LIMIT_MS] (C-126 asks for ≤ ~50 ms on a phone; the emulator
- * gets a wide margin), and none may take [WORST_MS] or more (the WebView's 300 ms show delay plus a frame).
+ * C-128 (amending C-124 (4) and C-126): the selection card shows as soon as a long press selects a word, the finger still
+ * down, and stays put through that finger's lift (no flicker, no second appear); when the finger moves on to grow the
+ * selection, or a handle is dragged, or the page pans, it hides and shows at once when the finger lifts. EPUB (paged and
+ * scrolled) and PDF. Touches are injected with known event times; the card's frames come from the card model's test hook
+ * (called from its layer with its alpha).
+ *
+ * - Held long press: from the selection (EPUB: the page's first `selectionchange` with text, PDF: the word's rects drawn)
+ *   to the first frame drawing the card at [SEEN_ALPHA] or more, the finger still down: median ≤ [HELD_LIMIT_MS].
+ *   Logged too: from the long press itself (down + the long-press timeout).
+ * - After a drag (the same finger growing the selection, a handle, a pan): from the finger-up event to that frame: median
+ *   ≤ [LIMIT_MS] (C-126 asks for ≤ ~50 ms on a phone; the emulator gets a wide margin), none [WORST_MS] or more.
+ * Three tries per case.
  */
 @RunWith(AndroidJUnit4::class)
 class SelectionCardTimingTest {
@@ -72,26 +80,6 @@ class SelectionCardTimingTest {
         val now = SystemClock.uptimeMillis()
         val e = MotionEvent.obtain(now, now, MotionEvent.ACTION_UP, 0f, 0f, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
         inst.uiAutomation.injectInputEvent(e, true); e.recycle()
-    }
-
-    /** A long press at [p]; with [moveTo] the finger then moves there before lifting (the selection grows). Returns the up's time. */
-    private suspend fun longPress(p: PointF, moveTo: PointF? = null): Long {
-        val down = SystemClock.uptimeMillis()
-        inject(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, p.x, p.y, 0))
-        delay(ViewConfiguration.getLongPressTimeout() + 400L)
-        var at = p
-        if (moveTo != null) {
-            for (i in 1..8) {
-                delay(20)
-                val f = i / 8f
-                at = PointF(p.x + (moveTo.x - p.x) * f, p.y + (moveTo.y - p.y) * f)
-                inject(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, at.x, at.y, 0))
-            }
-            delay(150)
-        }
-        val up = SystemClock.uptimeMillis()
-        inject(MotionEvent.obtain(down, up, MotionEvent.ACTION_UP, at.x, at.y, 0))
-        return up
     }
 
     /**
@@ -125,24 +113,101 @@ class SelectionCardTimingTest {
 
     private inner class CardClock(private val a: MainActivity) {
         @Volatile private var armed = false
-        /** The frames that drew the card visibly since [arm] (an earlier card's appear may still be running then). */
-        private val frames = java.util.Collections.synchronizedList(ArrayList<Long>())
-        init { inst.runOnMainSync { a.controller.selectionCard.onDrawn = { alpha -> if (armed && alpha >= SEEN_ALPHA) frames += SystemClock.uptimeMillis() } } }
+        /** The frames that drew the card since [arm] (time, alpha; an earlier card's appear may still be running then). */
+        private val frames = java.util.Collections.synchronizedList(ArrayList<Pair<Long, Float>>())
+        init { inst.runOnMainSync { a.controller.selectionCard.onDrawn = { alpha -> if (armed) frames += SystemClock.uptimeMillis() to alpha } } }
         fun arm() { frames.clear(); armed = true }
         fun stop() = inst.runOnMainSync { a.controller.selectionCard.onDrawn = null }
+        /** The first frame at or after [t] that draws the card visibly, waited for; its time. */
+        suspend fun firstFrom(t: Long): Long {
+            var frame = 0L
+            withTimeout(5_000) { while (true) { frame = synchronized(frames) { frames.firstOrNull { it.first >= t && it.second >= SEEN_ALPHA }?.first } ?: 0L; if (frame != 0L) break; delay(5) } }
+            return frame
+        }
         /** Waits for the first frame at or after [up] that draws the card visibly; ms from [up] to it. */
         suspend fun after(up: Long, what: String): Long {
-            var frame = 0L
-            withTimeout(5_000) { while (true) { frame = synchronized(frames) { frames.firstOrNull { it >= up } } ?: 0L; if (frame != 0L) break; delay(5) } }
+            val ms = firstFrom(up) - up
             armed = false
-            val ms = frame - up
             Log.i(TAG, "$what: card frame $ms ms after the finger lifted")
             return ms
         }
+        /** The alphas the card was drawn with at or after [t] (C-128: a card that stayed put draws at 1 or not at all). */
+        fun alphasFrom(t: Long): List<Float> = synchronized(frames) { frames.filter { it.first >= t }.map { it.second } }
+        fun disarm() { armed = false }
     }
+
+    private fun card(a: MainActivity) = a.controller.selectionCard
+    private fun cardUi(a: MainActivity): SelectionCardUi? { var u: SelectionCardUi? = null; inst.runOnMainSync { u = card(a).ui.value }; return u }
+
+    /**
+     * C-128: a long press at [p] held for [holdMs] past the long-press timeout, then lifted. [selectedAt]: the selection's
+     * time (uptime), read after the lift. Checks that the card showed with the finger down and stayed put through the lift
+     * (no hide, no new appear: drawn at full alpha only, same session) and that the lift did not close it.
+     * Returns ms from the selection to the card's first visible frame.
+     */
+    private suspend fun heldLongPress(a: MainActivity, clock: CardClock, p: PointF, what: String, selectedAt: suspend () -> Long, holdMs: Long = 700): Long {
+        clock.arm()
+        val down = SystemClock.uptimeMillis()
+        inject(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, p.x, p.y, 0))
+        delay(ViewConfiguration.getLongPressTimeout() + holdMs)
+        val whileDown = cardUi(a)
+        val up = SystemClock.uptimeMillis()
+        inject(MotionEvent.obtain(down, up, MotionEvent.ACTION_UP, p.x, p.y, 0))
+        val sel = selectedAt()
+        val frame = clock.firstFrom(down)
+        val ms = frame - sel
+        val fromPress = frame - (down + ViewConfiguration.getLongPressTimeout())
+        Log.i(TAG, "$what: card frame $ms ms after the selection, $fromPress ms after the long press, ${frame - up} ms from the lift; shown while down: ${whileDown != null}")
+        delay(400) // the lift is not a tap: the card stays
+        val after = cardUi(a)
+        val alphas = clock.alphasFrom(up)
+        clock.disarm()
+        if (whileDown == null) failures += "$what: the card was not shown with the finger still down (it came ${frame - up} ms after the lift)"
+        else {
+            if (after == null) failures += "$what: the card went after the finger lifted"
+            else if (after.session != whileDown.session) failures += "$what: the lift opened a new card (session ${whileDown.session} -> ${after.session})"
+            if (alphas.any { it < 0.99f }) failures += "$what: the card faded or appeared again after the lift: alphas $alphas"
+        }
+        return ms
+    }
+
+    /**
+     * C-128: a long press at [p], the card waited for with the finger down, then the same finger moved to [to] in steps (the
+     * card checked hidden halfway and before the lift), held, lifted. Checks the card came back at a new place. Returns ms
+     * from the lift to the card's first visible frame.
+     */
+    private suspend fun longPressAndGrow(a: MainActivity, clock: CardClock, p: PointF, to: PointF, what: String): Long {
+        val down = SystemClock.uptimeMillis()
+        inject(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, p.x, p.y, 0))
+        delay(ViewConfiguration.getLongPressTimeout().toLong())
+        var before: SelectionCardUi? = null
+        withTimeout(3_000) { while (true) { before = cardUi(a); if (before != null) break; delay(10) } }
+        delay(200) // the appear done
+        for (i in 1..8) {
+            delay(20)
+            val f = i / 8f
+            inject(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, p.x + (to.x - p.x) * f, p.y + (to.y - p.y) * f, 0))
+            if (i == 4) { delay(100); if (cardUi(a) != null) failures += "$what: the card stayed while the finger grew the selection" }
+        }
+        delay(150)
+        if (cardUi(a) != null) failures += "$what: the card was shown with the finger held after growing the selection"
+        clock.arm()
+        val up = SystemClock.uptimeMillis()
+        inject(MotionEvent.obtain(down, up, MotionEvent.ACTION_UP, to.x, to.y, 0))
+        val ms = clock.after(up, what)
+        delay(300) // the selection's last report
+        val after = cardUi(a)
+        if (after == null) failures += "$what: no card after the lift"
+        else if (after.anchor.text == before!!.anchor.text) failures += "$what: the card did not move with the grown selection (${after.anchor.text})"
+        return ms
+    }
+
+    /** C-128 checks that are not times, collected and asserted with the times at the end (all are logged first). */
+    private val failures = ArrayList<String>()
 
     /** The measured cases' times, checked together at the end of a test (all are logged first). */
     private val results = LinkedHashMap<String, List<Long>>()
+    private val held = LinkedHashMap<String, List<Long>>()
 
     private fun check(what: String, samples: List<Long>) {
         val median = samples.sorted()[samples.size / 2]
@@ -150,12 +215,24 @@ class SelectionCardTimingTest {
         results[what] = samples
     }
 
+    private fun checkHeld(what: String, samples: List<Long>) {
+        val median = samples.sorted()[samples.size / 2]
+        Log.i(TAG, "$what: $samples ms after the selection, median $median")
+        held[what] = samples
+    }
+
     private fun assertTimes() {
+        for (f in failures) Log.e(TAG, f)
+        for ((what, samples) in held) {
+            val median = samples.sorted()[samples.size / 2]
+            assertTrue("$what: the card's first frame $samples ms after the selection, median $median, want ≤ $HELD_LIMIT_MS", median <= HELD_LIMIT_MS)
+        }
         for ((what, samples) in results) {
             val median = samples.sorted()[samples.size / 2]
             assertTrue("$what: the card's first frame ${samples} ms after the finger lifted, median $median, want ≤ $LIMIT_MS", median <= LIMIT_MS)
             assertTrue("$what: a try took ${samples.max()} ms (≥ $WORST_MS)", samples.max() < WORST_MS)
         }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
     // ---- EPUB ----
@@ -203,18 +280,33 @@ class SelectionCardTimingTest {
         }
     }
 
-    private suspend fun ReaderHarness.epubLongPress(clock: CardClock, word: String, moveToWord: String? = null): Long {
-        val r = wordOnScreen(word)
-        assertNotNull("\"$word\" on screen", r)
-        val to = moveToWord?.let { wordOnScreen(it) }?.let { PointF(it.exactCenterX(), it.exactCenterY()) }
-        drain()
-        clock.arm()
-        val up = longPress(PointF(r!!.exactCenterX(), r.exactCenterY()), to)
-        next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
-        return clock.after(up, "epub long press on $word${moveToWord?.let { " to $it" } ?: ""}")
+    private suspend fun ReaderHarness.wordCentre(word: String): PointF = wordOnScreen(word).let {
+        assertNotNull("\"$word\" on screen", it)
+        PointF(it!!.exactCenterX(), it.exactCenterY())
     }
 
-    @Test fun epub_paged_long_press_and_handle_drag(): Unit = epub { hr, clock ->
+    /** C-128: a held long press on [word]; ms from the page's selection to the card. */
+    private suspend fun ReaderHarness.epubLongPress(clock: CardClock, word: String): Long {
+        val p = wordCentre(word)
+        drain()
+        return heldLongPress(a, clock, p, "epub long press on $word", selectedAt = {
+            next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
+            val wall = (sc.jsValue("window.__readerTest.selectionStartedAt()") as Number).toLong()
+            assertTrue("the page saw the selection", wall > 0)
+            wall - (System.currentTimeMillis() - SystemClock.uptimeMillis())
+        })
+    }
+
+    /** C-128: a long press on [word], then the same finger grows the selection to [toWord]; ms from the lift to the card. */
+    private suspend fun ReaderHarness.epubLongPressAndGrow(clock: CardClock, word: String, toWord: String): Long {
+        val p = wordCentre(word); val to = wordCentre(toWord)
+        drain()
+        val ms = longPressAndGrow(a, clock, p, to, "epub long press on $word grown to $toWord")
+        next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
+        return ms
+    }
+
+    @Test fun epub_paged_long_press_grow_and_handle_drag(): Unit = epub { hr, clock ->
         val press = ArrayList<Long>(); val handle = ArrayList<Long>(); val grow = ArrayList<Long>()
         val handleH = handleHeight()
         repeat(TRIES) {
@@ -227,10 +319,10 @@ class SelectionCardTimingTest {
             val up = drag(from, to) { hr.a.controller.selectionCard.shown }
             handle += clock.after(up, "epub handle drag")
             hr.endSelection()
-            grow += hr.epubLongPress(clock, "Lucca", moveToWord = "Genoa")
+            grow += hr.epubLongPressAndGrow(clock, "Lucca", "Genoa")
             hr.endSelection()
         }
-        check("epub paged long press", press)
+        checkHeld("epub paged long press, finger held", press)
         check("epub paged handle drag", handle)
         check("epub paged long press and move", grow)
         assertTimes()
@@ -259,7 +351,7 @@ class SelectionCardTimingTest {
             pan += clock.after(upPan, "epub scrolled page pan")
             hr.endSelection()
         }
-        check("epub scrolled long press", press)
+        checkHeld("epub scrolled long press, finger held", press)
         check("epub scrolled handle drag", handle)
         check("epub scrolled page pan", pan)
         assertTimes()
@@ -272,7 +364,7 @@ class SelectionCardTimingTest {
 
     // ---- PDF ----
 
-    @Test fun pdf_long_press_and_handle_drag(): Unit = runBlocking {
+    @Test fun pdf_long_press_grow_and_handle_drag(): Unit = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use { sc ->
             lateinit var a: MainActivity
             sc.onActivity { a = it }
@@ -301,13 +393,13 @@ class SelectionCardTimingTest {
                     suspend fun box(s: Int, e: Int) = doc.rects(0, s, e).let { r -> PdfRect(r.minOf { it.left }, r.minOf { it.top }, r.maxOf { it.right }, r.maxOf { it.bottom }) }
                     box(ends, ends + 4) to box(page, page + 1)
                 } finally { doc.close() }
-                val press = ArrayList<Long>(); val handle = ArrayList<Long>()
+                val press = ArrayList<Long>(); val handle = ArrayList<Long>(); val grow = ArrayList<Long>()
                 repeat(TRIES) {
                     while (events.tryReceive().getOrNull() != null) Unit
-                    clock.arm()
-                    val up = longPress(onScreen(0, endsBox))
-                    selection()
-                    press += clock.after(up, "pdf long press")
+                    press += heldLongPress(a, clock, onScreen(0, endsBox), "pdf long press", selectedAt = {
+                        selection()
+                        onMain { a.pdfReader.view.marks.selectionDrawnAt }
+                    })
                     val start = onMain { a.pdfReader.view.marks.handleRects()!!.first }
                     val loc = onMain { IntArray(2).also { a.pdfReader.view.getLocationOnScreen(it) } }
                     val from = PointF(loc[0] + start.exactCenterX(), loc[1] + start.exactCenterY())
@@ -316,12 +408,21 @@ class SelectionCardTimingTest {
                     val upDrag = drag(from, PointF(from.x + (p1.x - p0.x), from.y + (p1.y - p0.y))) { a.controller.selectionCard.shown }
                     selection()
                     handle += clock.after(upDrag, "pdf handle drag")
-                    inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-                    withTimeout(3_000) { while (onMain { a.pdfReader.view.marks.selection != null || a.controller.selectionCard.shown }) delay(20) }
-                    delay(300)
+                    suspend fun endSelection() {
+                        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                        withTimeout(3_000) { while (onMain { a.pdfReader.view.marks.selection != null || a.controller.selectionCard.shown }) delay(20) }
+                        delay(300)
+                    }
+                    endSelection()
+                    // C-128: the long press's finger grows the selection from "ends" over "the" to "page"
+                    while (events.tryReceive().getOrNull() != null) Unit
+                    grow += longPressAndGrow(a, clock, onScreen(0, endsBox), onScreen(0, pageFirst), "pdf long press grown to page")
+                    selection()
+                    endSelection()
                 }
-                check("pdf long press", press)
+                checkHeld("pdf long press, finger held", press)
                 check("pdf handle drag", handle)
+                check("pdf long press and grow", grow)
                 assertTimes()
             } finally {
                 clock.stop()
@@ -336,6 +437,8 @@ class SelectionCardTimingTest {
         private const val TAG = "C126Timing"
         private const val TRIES = 3
         const val LIMIT_MS = 150L
+        /** C-128: the card within 100 ms of the long press selecting the word, the finger still down. */
+        const val HELD_LIMIT_MS = 100L
         const val WORST_MS = 300L
         /** Clearly seen: C-126's appear starts at 0.4. */
         const val SEEN_ALPHA = 0.3f

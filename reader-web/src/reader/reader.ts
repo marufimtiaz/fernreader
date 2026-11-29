@@ -103,6 +103,9 @@ export class Reader {
     return typeof i === 'number' ? i : -1
   })
 
+  /** Tests (C-128): when the current selection began (Date.now()); 0 when there is none. */
+  private selectionStartedAt = 0
+
   constructor(private bridge: Bridge) {
     // Read-only probes for the app's instrumented tests (evaluateJavascript); nothing in the app calls them.
     const identities = new Map<string, { identifier?: string | null; error?: string }>()
@@ -365,6 +368,8 @@ export class Reader {
        * F-060: host-viewport rectangle (CSS px, with dpr/vw/vh like linkRect) of the first whole-word occurrence of
        * [word] that is fully on screen in the shown sections, or null; a test long-presses it for real.
        */
+      /** C-128: Date.now() when the selection last went from none to some text (0: none since). */
+      selectionStartedAt: () => this.selectionStartedAt,
       wordRect: (word: string) => {
         const hit = this.findWord(word)
         if (!hit) return null
@@ -1092,7 +1097,13 @@ export class Reader {
   private onLoad(sessionId: string, doc: Document) {
     let dismissing = false
     doc.addEventListener('pointerdown', () => { const sel = doc.getSelection?.(); dismissing = !!sel && !sel.isCollapsed })
-    doc.addEventListener('selectionchange', () => { if (this.sessionId === sessionId) this.selection.changed() })
+    doc.addEventListener('selectionchange', () => {
+      if (this.sessionId !== sessionId) return
+      const sel = doc.getSelection?.()
+      if (!sel || sel.isCollapsed) this.selectionStartedAt = 0
+      else if (!this.selectionStartedAt) this.selectionStartedAt = Date.now()
+      this.selection.changed()
+    })
     doc.addEventListener('click', (e: MouseEvent) => {
       if (this.sessionId !== sessionId) return
       if (dismissing) { dismissing = false; return }
