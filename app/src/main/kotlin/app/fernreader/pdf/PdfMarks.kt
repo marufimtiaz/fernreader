@@ -440,8 +440,12 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         }
     }
 
-    /** The finger lifted from a drag: wait for its last point, then report and show the card. */
+    /**
+     * The finger lifted from a drag: the card shows at once where the selection is drawn now (C-126); the last point is
+     * waited for, then the selection is reported and the card follows it if it moved.
+     */
     private fun finishDrag() {
+        showCard()
         val j = dragJob
         if (j == null || !j.isActive) { settleSelection(); return }
         scope.launch { j.join(); settleSelection() }
@@ -473,18 +477,18 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         }
     }
 
-    /** The selection is final for now: reported, and the card opens. */
+    /** The selection is final for now: the card opens at once (C-126), and it is reported once its text is read. */
     private fun settleSelection() {
         val s = selection ?: return
         val d = host.document ?: return
+        cardOpen = true
+        showCard()
         scope.launch {
             val pageTexts = HashMap<Int, String>()
             for (p in s.pages) pageTexts[p] = text(d, p)
             if (selection != s) return@launch
             val t = s.text { pageTexts[it].orEmpty() }
             listener?.onSelection(s.locator, t)
-            cardOpen = true
-            showCard()
         }
     }
 
