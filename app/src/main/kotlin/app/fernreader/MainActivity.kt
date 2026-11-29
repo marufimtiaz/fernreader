@@ -216,7 +216,8 @@ class MainActivity : ComponentActivity() {
         pdfReader.selectionLabels = reader.selectionLabels
         pdfReader.selectionActions = reader.selectionActions
         val library = LibraryState(graph.library.libraryLive(graph.scans.state.map { it.found }), graph.library.failures(), graph.scans.state, graph.settings, graph.removal::remove, lifecycleScope,
-            exists = { withContext(Dispatchers.IO) { java.io.File(it).exists() } }, ops = graph.library, folderView = graph.prefs.folderView)
+            exists = { withContext(Dispatchers.IO) { java.io.File(it).exists() } }, ops = graph.library, folderView = graph.prefs.folderView,
+            activity = graph.library.bookActivity())
         this.library = library
         settingsState = app.fernreader.settings.SettingsState(
             graph.settings, graph.library.library(), graph.library.hiddenBooks(), hide = graph.library::hide, unhide = graph.library::unhide,

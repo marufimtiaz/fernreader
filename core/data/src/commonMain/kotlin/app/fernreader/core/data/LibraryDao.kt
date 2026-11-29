@@ -253,6 +253,18 @@ abstract class LibraryDao {
     }
 
     @Query(LIBRARY_QUERY) abstract fun library(): Flow<List<LibraryRow>>
+    /**
+     * C-121: per book, its stored progress and whether it has live annotations and bookmarks; only books with at least
+     * one of them (the rest are not started and have none). One query over three small tables.
+     */
+    @Query(
+        "SELECT bookId, MAX(fraction) AS fraction, MAX(annotated) AS annotated, MAX(bookmarked) AS bookmarked FROM (" +
+            "SELECT bookId, fraction, 0 AS annotated, 0 AS bookmarked FROM reading_position WHERE deleted = 0 " +
+            "UNION ALL SELECT DISTINCT bookId, NULL, 1, 0 FROM annotation WHERE deleted = 0 " +
+            "UNION ALL SELECT DISTINCT bookId, NULL, 0, 1 FROM bookmark WHERE deleted = 0" +
+            ") GROUP BY bookId",
+    )
+    abstract fun bookActivity(): Flow<List<BookActivityRow>>
     /** F-025: books removed from the library only (Settings → Hidden books). */
     @Query(HIDDEN_QUERY) abstract fun hiddenLibrary(): Flow<List<LibraryRow>>
     @Query("UPDATE book SET hidden = :hidden, hiddenUpdatedAt = :now, updatedAt = :now WHERE id IN (:ids) AND hidden != :hidden")
@@ -315,5 +327,7 @@ data class LibraryRow(
     val addedAt: Long, val lastOpenedAt: Long?, val sortTitle: String, val sortAuthor: String, val path: String, val paths: String,
     val collectionIds: String?, val split: Boolean, val format: String,
 )
+
+data class BookActivityRow(val bookId: String, val fraction: Double?, val annotated: Boolean, val bookmarked: Boolean)
 
 data class CoverJob(val bookId: String, val path: String, val format: String = BookFormat.EPUB)

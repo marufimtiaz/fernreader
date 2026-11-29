@@ -29,6 +29,12 @@ data class LibraryBook(
     val folders: List<String> get() = paths.filter { it.startsWith("/") }.map { it.substringBeforeLast('/').ifEmpty { "/" } }.distinct()
 }
 
+/**
+ * C-121: what the library's filters know about a book besides its row: its stored reading progress (0..1; 1 once the
+ * reader reached the end), and whether it has live highlights or notes, and bookmarks.
+ */
+data class BookActivity(val fraction: Double = 0.0, val annotated: Boolean = false, val bookmarked: Boolean = false)
+
 /** What the scanner learned about one file; recorded by [LibraryDao.recordScanned]. */
 data class ScannedBook(
     val identityKey: String,

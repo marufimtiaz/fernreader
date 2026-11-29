@@ -76,6 +76,7 @@ class DevGraph(val licencesFile: java.io.File?) {
 
     val libraryState = LibraryState(
         library.library(), library.failures(), scan, settingsStore, library::removeBook, scope, ops = library, folderView = prefs.folderView,
+        activity = library.bookActivity(),
     )
     val settingsState = SettingsState(settingsStore, library.library(), library.hiddenBooks(), library::hide, library::unhide, rescan = {}, scope = scope)
     private val fakeReader = FakeReader(scope)
