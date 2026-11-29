@@ -90,6 +90,8 @@ class LibraryFilterUiTest {
     }
     private fun openSheet() { obj(By.desc(Copy.sortAndFilter), "sort and filter button").click(); obj(By.text(Copy.clearFilters), "the sheet") }
     private fun closeSheet() { device.pressBack(); assertTrue("sheet closed", device.wait(Until.gone(By.text(Copy.clearFilters)), 5_000)) }
+    /** The label may be a child text node of the button (always enabled itself): the button decides. */
+    private fun clearEnabled(): Boolean = obj(By.text(Copy.clearFilters), "clear").let { it.isEnabled && it.parent?.isEnabled != false }
     private fun chip(label: String) = obj(By.text(label), label).click()
 
     @Test fun filters_badge_search_empty_state_clear_and_restart(): Unit = runBlocking {
@@ -107,7 +109,7 @@ class LibraryFilterUiTest {
             val title = obj(By.text(Copy.sortName(LibrarySort.TITLE)), "Title order")
             assertTrue("current order checked", title.isChecked || title.parent?.isChecked == true)
             listOf(Copy.formatGroup, Copy.progressGroup, Copy.hasHighlights, Copy.bookmarked).forEach { obj(By.text(it), it) }
-            assertFalse("nothing to clear yet", device.hasObject(By.text(Copy.clearFilters).enabled(true)))
+            assertFalse("nothing to clear yet", clearEnabled())
 
             // format alone, then combined with reading progress
             chip("PDF")
@@ -148,7 +150,8 @@ class LibraryFilterUiTest {
             // the sheet's Clear filters, after choosing again
             openSheet(); chip(Copy.formatName(FormatFilter.EPUB)); chip(Copy.bookmarked)
             withTimeout(5_000) { a.library.ui.first { it.filter.count == 2 } }
-            obj(By.text(Copy.clearFilters).enabled(true), "enabled clear").click()
+            assertTrue("something to clear", clearEnabled())
+            obj(By.text(Copy.clearFilters), "clear").click()
             withTimeout(5_000) { a.library.ui.first { !it.filter.active } }
             // a sort choice in the sheet applies at once and the sheet stays for filters
             obj(By.text(Copy.sortName(LibrarySort.ADDED)), "Date added").click()
