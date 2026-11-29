@@ -221,7 +221,6 @@ class PdfControllerTest {
         c.underlineSelection(); advanceUntilIdle()
         assertEquals(listOf("pdf:p=0;c=3-8", "pdf:p=3;c=500-4:12"), c.state.value.annotations.map { it.cfi })
         assertEquals("Intro", c.state.value.annotations.first().chapter)
-        c.dismissHighlightPicker()
         // Copy: the view's text, exactly.
         pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "document", cfi = "pdf:p=2;c=10-23", sectionIndex = 2)); advanceUntilIdle()
         c.copySelection(); advanceUntilIdle()

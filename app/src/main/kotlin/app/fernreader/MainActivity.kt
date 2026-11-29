@@ -58,8 +58,6 @@ import app.fernreader.reader.ReaderController
 import app.fernreader.reader.ReaderEngine
 import app.fernreader.reader.ReaderSurface
 import app.fernreader.reader.contents.contentsEdgeSwipe
-import app.fernreader.reader.SelectionAction
-import app.fernreader.reader.SelectionActionHandler
 import app.fernreader.reader.TextActions
 import app.fernreader.reader.bridge.WebTexts
 import app.fernreader.ui.App
@@ -193,29 +191,10 @@ class MainActivity : ComponentActivity() {
             background = graph.background, // C-113 (b): the stored screen-page counts
             pdfReader = pdfReader, // C-118
         )
-        // F-060: our selection menu items act on the selection the controller last heard of.
-        reader.selectionLabels = { a ->
-            when (a) {
-                SelectionAction.HIGHLIGHT -> Copy.selHighlight
-                SelectionAction.UNDERLINE -> Copy.selUnderline
-                SelectionAction.SEARCH -> Copy.selSearch
-                SelectionAction.COPY -> Copy.selCopy
-                SelectionAction.SHARE -> Copy.selShare
-            }
-        }
-        reader.selectionActions = SelectionActionHandler { a ->
-            Probe.ev("selection_action", a.name)
-            when (a) {
-                SelectionAction.HIGHLIGHT -> controller.highlightSelection()
-                SelectionAction.UNDERLINE -> controller.underlineSelection()
-                SelectionAction.SEARCH -> controller.searchSelection()
-                SelectionAction.COPY -> controller.copySelection()
-                SelectionAction.SHARE -> controller.shareSelection()
-            }
-        }
-        // C-118 (6): the PDF view's selection menu has the same items and actions
-        pdfReader.selectionLabels = reader.selectionLabels
-        pdfReader.selectionActions = reader.selectionActions
+        // C-124: a text selection (EPUB or PDF) shows the controller's card; More lists the system text actions.
+        controller.selectionCard.apps = textApps::get
+        reader.selectionCard = controller.selectionCard
+        pdfReader.selectionCard = controller.selectionCard
         val library = LibraryState(graph.library.libraryLive(graph.scans.state.map { it.found }), graph.library.failures(), graph.scans.state, graph.settings, graph.removal::remove, lifecycleScope,
             exists = { withContext(Dispatchers.IO) { java.io.File(it).exists() } }, ops = graph.library, folderView = graph.prefs.folderView,
             activity = graph.library.bookActivity())
@@ -560,7 +539,12 @@ class MainActivity : ComponentActivity() {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
             try { startActivity(Intent.createChooser(send, null)) } catch (e: android.content.ActivityNotFoundException) { /* nothing can share */ }
         }
+
+        override fun processText(app: String, text: String) { textApps.launch(app, text) }
     }
+
+    /** C-124 (3): the system text actions for the selection card's More list (read again after each resume). */
+    private val textApps by lazy { app.fernreader.reader.TextApps(this) }
 
     /** F-013: an EPUB or (C-118) a PDF opened from another app (file manager, browser, mail). Back returns to that app. */
     private fun openFromIntent(intent: Intent?, cold: Boolean): Boolean {
@@ -686,6 +670,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        textApps.invalidate() // an app with a text action may have been installed or removed meanwhile
         // Back from another app into the reader: the bars and flags as the reader wants them. Not on the library: its
         // window is the system default, and re-applying it on every hot start costs P-002 time.
         if (nav.top == Route.Reader) windowLook.reapply()

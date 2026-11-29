@@ -109,7 +109,6 @@ class HugeChapterChunkTest {
             sc.onActivity { it.controller.highlightSelection() }
             withTimeout(5_000) { graph.annotations.annotations(bookId).first { l -> l.any { it.id !in before } } }.first { it.id !in before }
         }
-        sc.onActivity { it.controller.dismissHighlightPicker() }
         return row
     }
 

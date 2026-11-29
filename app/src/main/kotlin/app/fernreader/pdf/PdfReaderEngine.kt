@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
  *   page breaks in Scroll mode); the settled selection goes out as `selection` with its `pdf:` range as the CFI, its
  *   start page as the section and its copy text (hyphenated words joined), so the controller's menu actions, store and
  *   list work unchanged. `setAnnotations`/`addAnnotation`/`removeAnnotation` draw the user's marks; a tap on one is
- *   `annotationTapped`; `clearSelection` ends the selection. The menu's items go to [selectionActions].
+ *   `annotationTapped`; `clearSelection` ends the selection. The settled selection shows the [selectionCard].
  *
  * Every `relocate` carries the position (`pdf:p=..;z=..;x=..;y=..`, [PdfPositions]) as its CFI and the page as its
  * section, so the controller stores it like an EPUB position (C-108 (e): the writer stores at most every 5 s and on
@@ -73,13 +73,10 @@ class PdfReaderEngine(
 
     val view: PdfPageView = PdfPageView(context).also { it.tapZones = tapZones; it.saving = saving }
 
-    /** F-060: the selection menu's items (the controller's actions, as for the WebView) and their titles. */
-    var selectionActions: app.fernreader.reader.SelectionActionHandler?
-        get() = view.marks.actions
-        set(v) { view.marks.actions = v }
-    var selectionLabels: (app.fernreader.reader.SelectionAction) -> CharSequence
-        get() = view.marks.labels
-        set(v) { view.marks.labels = v }
+    /** C-124: the card a text selection shows (the controller's, as for the WebView). */
+    var selectionCard: app.fernreader.reader.selection.SelectionCardModel?
+        get() = view.marks.card
+        set(v) { view.marks.card = v }
 
     private var sessionId: String? = null
     private var openJob: Job? = null

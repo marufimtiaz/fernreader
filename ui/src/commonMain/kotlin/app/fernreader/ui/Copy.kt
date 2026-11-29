@@ -318,14 +318,18 @@ object Copy {
     /** The list's page estimate comes from the bookmark's place in the book, so it is approximate. */
     fun bookmarkPage(n: Int) = "Page ≈ $n"
     fun bookmarkPercent(p: Int) = "$p% through the book"
-    // F-060 selection menu (the system's text actions, e.g. Translate, follow these)
-    const val selHighlight = "Highlight"
+    // F-060 / C-124 selection card
     const val selUnderline = "Underline"
     const val selSearch = "Search in book"
     const val selCopy = "Copy"
     const val selShare = "Share"
-    /** The colour row after Highlight/Underline (its accessibility label). */
-    const val highlightColors = "Highlight colour"
+    /** C-124: the card's visible label for [selSearch] (the spoken label stays the full name). */
+    const val selSearchShort = "Search"
+    /** C-124 (3): the card's button for the system text actions (Translate, dictionaries, ...). */
+    const val selMore = "More text actions"
+    const val selMoreShort = "More"
+    /** C-124: the selection card's accessibility label. */
+    const val selCard = "Selection actions"
     fun highlightColorName(id: String) = when (id) {
         "yellow" -> "Yellow"
         "green" -> "Green"

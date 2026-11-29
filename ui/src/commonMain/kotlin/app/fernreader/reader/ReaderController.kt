@@ -5,6 +5,7 @@ import app.fernreader.core.data.AnnotationPort
 import app.fernreader.core.data.AnnotationStyle
 import app.fernreader.core.data.Bookmark
 import app.fernreader.core.data.HighlightColors
+import app.fernreader.reader.selection.SelectionCardModel
 import app.fernreader.core.data.BookmarkPort
 import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.LibraryRepository
@@ -100,8 +101,6 @@ data class ReaderUiState(
     val footnoteOpen: Boolean = false,
     /** F-044: an external link waiting for the reader's confirmation (a dialog); Back cancels it. */
     val externalLink: ExternalLink? = null,
-    /** F-060: the colour row for the annotation just made from the selection menu; Back or a tap on the page closes it. */
-    val highlightPicker: HighlightPicker? = null,
     /** F-062: the open book's highlights and underlines, in book order (live; read once the first page is painted). */
     val annotations: List<Annotation> = emptyList(),
     /** F-061: the sheet of a tapped highlight (colour, style, note, remove); Back or a tap on the page closes it. */
@@ -228,8 +227,6 @@ class ReaderController(
         var bookmarkBusy = false
         /** F-060: the settled text selection as the web side last reported it (virtual CFI); null when there is none. */
         var selection: FromWeb.Selection? = null
-        /** F-060: the annotation the colour row recolours (the one just made from the selection menu). */
-        var picked: Annotation? = null
         /** F-062: the book's annotations as last read (book order), watched from the first `painted` until the session ends. */
         var annotationList: List<Annotation> = emptyList()
         var annotationJob: Job? = null
@@ -610,6 +607,7 @@ class ReaderController(
         s?.annotationJob?.cancel()
         s?.let(::saveNote) // a sheet open when the book closes keeps its note
         searcher.reset()
+        selectionCard.hide()
         bookNumbers.reset(); fixedLayoutBook.value = false
         _state.value = ReaderUiState(); _seekPreview.value = null; _contentsDrag.value = null
         if (s == null) return
@@ -734,7 +732,11 @@ class ReaderController(
     ) }
 
     /** One page turn through the web side's queue (same path as the bench's `next`/`prev`). */
-    private fun turn(t: PageTurn) = readerView.send(if (t == PageTurn.Next) ToWeb.Next() else ToWeb.Prev())
+    private fun turn(t: PageTurn) {
+        // C-124 (4): a page turn ends a selection and closes its card
+        session?.let { if (it.selection != null || selectionCard.shown) endSelection(it) }
+        readerView.send(if (t == PageTurn.Next) ToWeb.Next() else ToWeb.Prev())
+    }
 
     /** The bench's `next`/`prev`: one turn in whichever view shows the book. */
     fun turnPage(next: Boolean) = turn(if (next) PageTurn.Next else PageTurn.Prev)
@@ -807,8 +809,7 @@ class ReaderController(
             // C-073: Back during a slider drag cancels it: the controls close (the slider with them), nothing seeks.
             _seekPreview.value != null && s?.seekSent == null && st.chromeVisible -> { cancelSeek(); _state.update { it.copy(chromeVisible = false) }; true }
             // A selection first: Back never reaches the WebView (OnBackInvokedCallback), so it is dismissed here.
-            s?.selection != null -> { s.selection = null; readerView.send(ToWeb.ClearSelection()); true }
-            st.highlightPicker != null -> { dismissHighlightPicker(); true }
+            s != null && (s.selection != null || selectionCard.shown) -> { endSelection(s); true }
             st.annotationSheet != null -> { closeAnnotationSheet(); true }
             st.footnoteOpen -> { _state.update { it.copy(footnoteOpen = false) }; readerView.send(ToWeb.CloseFootnote()); true }
             st.searchVisible -> { hideSearch(); true }
@@ -1022,14 +1023,35 @@ class ReaderController(
     }
     fun dismissNotice() = _state.update { it.copy(notice = null) }
 
-    // ---- F-060 selection menu (the app's action mode calls these; each one ends the selection) ----
+    // ---- F-060 / C-124 selection card (its buttons call these; each one ends the selection and closes the card) ----
+
+    /**
+     * C-124: the card over a text selection (EPUB and PDF alike). The view that owns the selection places and hides it;
+     * the controller closes it whenever the selection ends here.
+     */
+    val selectionCard = SelectionCardModel()
+
+    /** The selection ends: the card closes and the view is told to remove it. */
+    private fun endSelection(s: Session) {
+        s.selection = null
+        selectionCard.hide()
+        readerView.send(ToWeb.ClearSelection())
+    }
 
     /** The current selection, taken: the web side is told to remove it, so the next action needs a new one. */
     private fun takeSelection(s: Session): FromWeb.Selection? {
-        val sel = s.selection?.takeIf { it.cfi != null } ?: return null
-        s.selection = null
-        readerView.send(ToWeb.ClearSelection())
+        val sel = s.selection?.takeIf { it.cfi != null }
+        if (sel == null) { if (selectionCard.shown) endSelection(s); return null }
+        endSelection(s)
         return sel
+    }
+
+    /** C-124 (3): a system text action (Translate, a dictionary, ...) gets the selected text. */
+    fun processTextSelection(app: String) {
+        val s = session ?: return
+        val t = textActions ?: return
+        val sel = takeSelection(s) ?: return
+        try { t.processText(app, sel.text) } catch (e: Exception) { failed("sending the selection to $app", e, showIfOpen = false) }
     }
 
     /** Copy: exactly the selected text (Selection.toString(), whitespace as the browser gives it) as plain text. */
@@ -1057,12 +1079,18 @@ class ReaderController(
         if (q.isNotEmpty()) searchFor(q)
     }
 
-    fun highlightSelection() = annotateSelection(AnnotationStyle.HIGHLIGHT)
+    /** C-124 (2): a highlight in [color] (which becomes the last-used colour), or in the last-used one. */
+    fun highlightSelection(color: String? = null) {
+        if (color != null && color in HighlightColors.ALL && color != _settings.value.highlightColor) updateSettings { it.copy(highlightColor = color) }
+        annotateSelection(AnnotationStyle.HIGHLIGHT)
+    }
+
+    /** C-124 (2): an underline in the last-used colour. */
     fun underlineSelection() = annotateSelection(AnnotationStyle.UNDERLINE)
 
     /**
-     * Highlight/Underline: stored at once in the last-used colour (original CFI and section, current chapter label),
-     * drawn on the page (virtual CFI), and the colour row opens to change the colour with one more tap.
+     * Highlight/Underline: stored at once in the last-used colour (original CFI and section, current chapter label) and
+     * drawn on the page (virtual CFI). No colour row follows (C-124: the card's dots pick the colour first).
      */
     private fun annotateSelection(style: String) {
         val s = session ?: return
@@ -1070,7 +1098,7 @@ class ReaderController(
         val bookId = s.bookId ?: return
         val sel = takeSelection(s) ?: return
         val cfi = sel.cfi ?: return
-        val color = _settings.value.highlightColor
+        val color = _settings.value.highlightColor.takeIf { it in HighlightColors.ALL } ?: HighlightColors.YELLOW
         val st = _state.value
         val href = if (s.pdf) pdfChapterHref(st.toc, sel.sectionIndex) ?: st.currentTocHref else st.currentTocHref
         val chapter = chapterTitle(st.toc, href, st.title)
@@ -1081,9 +1109,7 @@ class ReaderController(
                 val a = port.add(bookId, s.map.cfiToOriginal(cfi), spine, annotationText(sel.text), chapter, color, style)
                 if (session !== s) return@launch
                 probe.ev("annotation_added", style)
-                s.picked = a
                 drawAnnotation(s, a)
-                _state.update { it.copy(highlightPicker = HighlightPicker(a.id, a.color), chromeVisible = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1155,7 +1181,6 @@ class ReaderController(
         val barsWere = _state.value.barsRevealed
         if (barsWere) hideRevealedBars()
         when {
-            _state.value.highlightPicker != null -> dismissHighlightPicker() // a tap on the page closes the colour row
             _state.value.annotationSheet != null -> closeAnnotationSheet()
             _state.value.sheetVisible -> hideSheet() // a tap on the page closes the sheet
             barsWere -> Unit
@@ -1173,7 +1198,7 @@ class ReaderController(
      */
     private fun openImage(s: Session, image: ShownImage) {
         val st = _state.value
-        if (somethingOverThePage(st) || st.highlightPicker != null || s.selection != null) return
+        if (somethingOverThePage(st) || s.selection != null || selectionCard.shown) return
         if (st.barsRevealed) hideRevealedBars()
         probe.ev("image_open", "")
         _state.update { it.copy(image = image, chromeVisible = false) }
@@ -1185,7 +1210,6 @@ class ReaderController(
     private fun openAnnotation(s: Session, id: String) {
         val a = s.annotationList.firstOrNull { it.id == id } ?: return
         saveNote(s)
-        if (_state.value.highlightPicker != null) dismissHighlightPicker()
         probe.ev("annotation_sheet", a.style)
         _state.update { it.copy(annotationSheet = AnnotationSheet(a.id, a.text, a.color, a.style, a.note ?: ""), chromeVisible = false) }
     }
@@ -1294,34 +1318,6 @@ class ReaderController(
         readerView.send(ToWeb.GoTo(target = s.map.cfiToVirtual(a.cfi)))
     }
 
-    /** The colour row: the new annotation takes [color], which becomes the default for the next one. */
-    fun recolorHighlight(color: String) {
-        val s = session ?: return
-        val port = annotations ?: return
-        val a = s.picked ?: return
-        if (color !in HighlightColors.ALL) return
-        dismissHighlightPicker()
-        updateSettings { it.copy(highlightColor = color) }
-        if (color == a.color) return
-        scope.launch {
-            try {
-                port.update(a.id, color = color)
-                if (session !== s) return@launch
-                val changed = a.copy(color = color)
-                drawAnnotation(s, changed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failed("changing a highlight colour", e, showIfOpen = false)
-            }
-        }
-    }
-
-    fun dismissHighlightPicker() {
-        session?.picked = null
-        _state.update { it.copy(highlightPicker = null) }
-    }
-
     /** R-001: a missing target shows a notice and the page stays; otherwise jump (href is the reader's own). */
     fun onTocSelected(item: TocItem) {
         if (item.missing) { _state.update { it.copy(notice = Notice.MissingTarget) }; return }
@@ -1425,7 +1421,7 @@ class ReaderController(
             }
             is FromWeb.Selection -> if (m.sessionId == s.id) {
                 s.selection = m.takeIf { it.cfi != null }
-                if (s.selection != null && _state.value.highlightPicker != null) dismissHighlightPicker()
+                if (s.selection == null) selectionCard.hide() // gone in the view (a tap elsewhere, a turn)
             }
             is FromWeb.AnnotationTapped -> if (m.sessionId == s.id) openAnnotation(s, m.id)
             is FromWeb.ExternalLink -> if (m.sessionId == s.id) {

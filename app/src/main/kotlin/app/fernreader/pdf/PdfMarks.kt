@@ -1,7 +1,6 @@
 package app.fernreader.pdf
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -10,10 +9,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.util.Log
-import android.view.ActionMode
 import android.view.HapticFeedbackConstants
-import android.view.Menu
-import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import app.fernreader.core.pdf.PdfCharPos
@@ -27,9 +23,10 @@ import app.fernreader.core.data.AnnotationStyle
 import app.fernreader.core.data.HighlightColors
 import app.fernreader.reader.bridge.WebAnnotation
 import app.fernreader.reader.display.PdfPageColors
+import app.fernreader.reader.selection.CardAnchor
 import app.fernreader.reader.selection.HighlightPalette
-import app.fernreader.reader.SelectionAction
-import app.fernreader.reader.SelectionActionHandler
+import app.fernreader.reader.selection.SelectionCardModel
+import app.fernreader.reader.selection.WindowRect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,9 +62,9 @@ internal data class PdfPagePoint(val page: Int, val x: Double, val y: Double, va
  * - Long press: the word under the finger ([PdfSelection.word], hyphenated words whole); moving on without lifting grows
  *   it by words. Two handles (the platform's text-select drawables) move its ends; a tap elsewhere ends it. In Scroll
  *   mode it may cross page breaks; in Pages mode it stays on its page and a turn ends it.
- * - When it settles (finger up) the selection menu opens as a floating action mode: our items (as the EPUB menu:
- *   Highlight, Underline, Search in book, Copy, Share), then the system's PROCESS_TEXT activities. [Listener.onSelection]
- *   reports it (the controller keeps it for the menu actions) as a `pdf:` range and its copy text ([PdfSelection.text]).
+ * - When it settles (finger up) the selection card shows (C-124, [card], as for EPUB); it hides while a handle is dragged
+ *   or the page pans, zooms or slides, and comes back at the new place. [Listener.onSelection] reports the selection
+ *   (the controller keeps it for the card's actions) as a `pdf:` range and its copy text ([PdfSelection.text]).
  * - Highlights and underlines ([setAll], [put], [remove]) are drawn from the engine's rects, read once per page when the
  *   page comes near (one call per mark on the page) and kept as paths in PDF points, so zoom, pan and slides only change
  *   the canvas matrix. Colours: [app.fernreader.reader.display.PdfPageColors.mark] (the EPUB look; not the page's colour
@@ -84,9 +81,8 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
     }
 
     var listener: Listener? = null
-    /** Our menu items' handler and titles (MainActivity: the controller's selection actions, Copy.kt titles). */
-    var actions: SelectionActionHandler? = null
-    var labels: (SelectionAction) -> CharSequence = { it.name }
+    /** C-124: the card the settled selection shows (MainActivity: the controller's). */
+    var card: SelectionCardModel? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val density = view.resources.displayMetrics.density
@@ -127,7 +123,8 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
     private var grabDx = 0f; private var grabDy = 0f
     private var dragJob: Job? = null
     private var dragAt: Pair<Float, Float>? = null
-    private var menu: ActionMode? = null
+    /** The card is wanted (a settled selection); it is hidden meanwhile while the finger or the page moves. */
+    private var cardOpen = false
 
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = themeColor(view.context, android.R.attr.textColorHighlight, 0x6633B5E5) }
     private val leftHandle: Drawable? = themeDrawable(view.context, android.R.attr.textSelectHandleLeft)
@@ -185,14 +182,14 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
     /** The marks' ids drawn on [p] (tests). */
     fun marksOn(p: Int): List<String> = shapes[p].orEmpty().map { it.id }
 
-    /** The view came to rest somewhere: marks for the pages near it are read, the menu follows the selection. */
+    /** The view came to rest somewhere: marks for the pages near it are read, the card comes back at the selection. */
     fun settled() {
         load()
-        menu?.invalidateContentRect()
+        showCard()
     }
 
-    /** The view is moving (pan, zoom, slide): the menu steps aside until it settles. */
-    fun moving() { menu?.hide(ActionMode.DEFAULT_HIDE_DURATION.toLong()) }
+    /** The view is moving (pan, zoom, slide): the card steps aside until it settles. */
+    fun moving() { if (cardOpen) card?.hide() }
 
     /** Pages mode turned to [page]: a selection on another page ends. */
     fun pageShown(page: Int) {
@@ -354,12 +351,12 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
                     grabDx = ev.x - (if (h == Drag.FIRST) tmp.left + 1f else tmp.right - 1f)
                     grabDy = ev.y - tmp.centerY()
                 }
-                menu?.hide(HIDE_WHILE_DRAGGING)
+                if (cardOpen) card?.hide()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (drag == Drag.NONE) return false
-                if (selection != null) { menu?.hide(HIDE_WHILE_DRAGGING); dragTo(ev.x - grabDx, ev.y - grabDy) }
+                if (selection != null) dragTo(ev.x - grabDx, ev.y - grabDy)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -385,7 +382,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         return true
     }
 
-    /** The controller took the selection (a menu action) or Back: it goes without a report. */
+    /** The controller took the selection (a card action) or Back: it goes without a report. */
     fun clearSelection() = endSelection(notify = false)
 
     private fun handleAt(x: Float, y: Float): Drag? {
@@ -443,7 +440,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         }
     }
 
-    /** The finger lifted from a drag: wait for its last point, then report and show the menu. */
+    /** The finger lifted from a drag: wait for its last point, then report and show the card. */
     private fun finishDrag() {
         val j = dragJob
         if (j == null || !j.isActive) { settleSelection(); return }
@@ -472,11 +469,11 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             selPaths.clear(); selPaths.putAll(paths)
             firstRect = first; lastRect = last
             host.redraw()
-            menu?.invalidateContentRect()
+            if (!fingerDown) showCard()
         }
     }
 
-    /** The selection is final for now: reported, and the menu opens. */
+    /** The selection is final for now: reported, and the card opens. */
     private fun settleSelection() {
         val s = selection ?: return
         val d = host.document ?: return
@@ -486,7 +483,8 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             if (selection != s) return@launch
             val t = s.text { pageTexts[it].orEmpty() }
             listener?.onSelection(s.locator, t)
-            openMenu(t)
+            cardOpen = true
+            showCard()
         }
     }
 
@@ -497,26 +495,29 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         selection = null; pressed = null; selGen++
         if (drag == Drag.FIRST || drag == Drag.LAST || drag == Drag.WORD) drag = Drag.NONE
         selPaths.clear(); firstRect = null; lastRect = null
-        menu?.let { menu = null; it.finish() }
+        if (cardOpen) { cardOpen = false; card?.hide() }
         if (had) {
             host.redraw()
             if (notify) listener?.onSelection(null, "")
         }
     }
 
-    // ---- the selection menu ----
+    // ---- the selection card ----
 
-    private var menuText = ""
-
-    private fun openMenu(text: String) {
-        menuText = text
-        val open = menu
-        if (open != null) { open.invalidateContentRect(); open.hide(0); return }
-        menu = view.startActionMode(MenuCallback(), ActionMode.TYPE_FLOATING)
+    /** The card at the selection's place now (when wanted, the finger is up and some of it is on screen). */
+    private fun showCard() {
+        val c = card ?: return
+        if (!cardOpen || fingerDown || drag != Drag.NONE) return
+        val r = textRect()
+        if (r == null) { c.hide(); return }
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val gap = maxOf(leftHandle?.intrinsicHeight ?: 0, rightHandle?.intrinsicHeight ?: 0)
+        c.show(CardAnchor(WindowRect(loc[0] + r.left, loc[1] + r.top, loc[0] + r.right, loc[1] + r.bottom), belowGap = gap))
     }
 
-    /** The selection's rects and handles on screen, for the floating toolbar's place. */
-    private fun contentRect(out: Rect) {
+    /** The selection's text on screen (view px), or null when none of it is. */
+    private fun textRect(): Rect? {
         val u = RectF()
         var any = false
         for ((p, path) in selPaths) {
@@ -525,58 +526,12 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             m.mapRect(tmp)
             if (!any) { u.set(tmp); any = true } else u.union(tmp)
         }
-        if (!any) { out.set(0, 0, view.width, 0); return }
-        // the handles hang below the text: the toolbar keeps clear of them (as TextView's does)
-        u.bottom += maxOf(leftHandle?.intrinsicHeight ?: 0, rightHandle?.intrinsicHeight ?: 0)
-        u.intersect(0f, 0f, view.width.toFloat(), view.height.toFloat())
-        out.set(u.left.toInt(), u.top.toInt(), u.right.toInt(), u.bottom.toInt())
+        if (!any || !u.intersect(0f, 0f, view.width.toFloat(), view.height.toFloat())) return null
+        return Rect(u.left.toInt(), u.top.toInt(), u.right.toInt(), u.bottom.toInt())
     }
 
-    private inner class MenuCallback : ActionMode.Callback2() {
-        private val ours = HashMap<Int, SelectionAction>()
-
-        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-            ours.clear()
-            SelectionAction.entries.forEachIndexed { i, a ->
-                menu.add(Menu.NONE, ID_BASE + i, i, labels(a)).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                ours[ID_BASE + i] = a
-            }
-            // the system's text actions (Translate, dictionaries, ...), as the WebView's menu keeps them
-            val pm = view.context.packageManager
-            val query = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-            val found = try { pm.queryIntentActivities(query, 0) } catch (e: Exception) { emptyList() }
-            found.forEachIndexed { i, ri ->
-                val intent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-                    .setClassName(ri.activityInfo.packageName, ri.activityInfo.name)
-                    .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                menu.add(Menu.NONE, PROCESS_BASE + i, 100 + i, ri.loadLabel(pm)).setIntent(intent).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-            }
-            return true
-        }
-
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
-
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            ours[item.itemId]?.let { a ->
-                // the controller takes the selection at once (and tells the engine to clear it); end it here too
-                actions?.onSelectionAction(a)
-                endSelection(notify = false)
-                return true
-            }
-            val intent = item.intent ?: return false
-            try {
-                view.context.startActivity(Intent(intent).putExtra(Intent.EXTRA_PROCESS_TEXT, menuText).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK.takeIf { view.context !is android.app.Activity } ?: 0))
-            } catch (e: Exception) { Log.w("EPR", "pdf: process text failed: $e") }
-            return true
-        }
-
-        override fun onDestroyActionMode(mode: ActionMode) { if (menu === mode) menu = null }
-
-        override fun onGetContentRect(mode: ActionMode, v: View, outRect: Rect) = contentRect(outRect)
-    }
-
-    /** Tests: the selection menu is open. */
-    val menuShown: Boolean get() = menu != null
+    /** Tests: the card is wanted for the settled selection (shown unless the finger or the page is moving). */
+    val cardWanted: Boolean get() = cardOpen
 
     /** Tests: where the start and end handles are drawn (view px), or null. */
     fun handleRects(): Pair<Rect, Rect>? {
@@ -598,9 +553,6 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
         const val TAP_SLOP_DP = 2f
         const val HANDLE_SLOP_DP = 12f
         const val UNDERLINE_DP = 2f
-        const val HIDE_WHILE_DRAGGING = 60_000L
-        const val ID_BASE = 0x5e10
-        const val PROCESS_BASE = 0x5e40
 
         private fun themeColor(ctx: Context, attr: Int, fallback: Int): Int {
             val a = ctx.obtainStyledAttributes(intArrayOf(attr))

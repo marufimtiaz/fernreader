@@ -6,11 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.fernreader.core.data.HighlightColors
 import app.fernreader.ui.Copy
@@ -42,26 +41,10 @@ object HighlightPalette {
     )
 }
 
-/**
- * Shown after Highlight or Underline from the selection menu: the new annotation already has [current]; one tap on
- * another swatch recolours it. Floats above the page's bottom margin, coloured by the reading theme.
- */
-@Composable
-fun HighlightColorRow(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        modifier.navigationBarsPadding().padding(bottom = 40.dp).semantics { contentDescription = Copy.highlightColors },
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp,
-    ) {
-        ColorSwatches(current, onPick, Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-    }
-}
-
 /** The six colour swatches in a row (48 dp targets); [current] is marked (ring, smaller dot, "selected"). */
 @Composable
-fun ColorSwatches(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+fun ColorSwatches(current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, spacing: Dp = 2.dp) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(spacing)) {
         for (id in HighlightColors.ALL) {
             val selected = id == current
             Box(

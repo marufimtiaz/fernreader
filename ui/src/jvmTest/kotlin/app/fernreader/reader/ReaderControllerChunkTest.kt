@@ -203,7 +203,6 @@ class ReaderControllerChunkTest {
             val sel = map.cfiToVirtual(pRange(k, 10, 13))
             reader.events.emit(FromWeb.Selection(sessionId = "s-1", text = "$k", cfi = sel, sectionIndex = vSection(sel))); advanceUntilIdle()
             c.highlightSelection(); advanceUntilIdle()
-            c.dismissHighlightPicker()
         }
         val rows = annotations.annotations(bookId()).first()
         assertEquals(listOf(pRange(20, 10, 13), pRange(510, 10, 13)), rows.map { it.cfi })

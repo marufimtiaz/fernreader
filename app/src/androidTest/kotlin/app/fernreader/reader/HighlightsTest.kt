@@ -92,17 +92,15 @@ class HighlightsTest {
         assertEquals("true", sc.js("window.__readerTest.selectWord(${JSONObject.quote(word)})"))
         next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
         val n = rows(bookId).size
-        sc.onActivity { if (underline) it.controller.underlineSelection() else it.controller.highlightSelection() }
-        val a = row(bookId) { it.size == n + 1 }.first { it.text == word }
-        sc.onActivity { it.controller.recolorHighlight(color) }
-        return row(bookId) { l -> l.any { it.id == a.id && it.color == color } }.first { it.id == a.id }
+        sc.onActivity {
+            if (underline) { it.controller.updateSettings { s -> s.copy(highlightColor = color) }; it.controller.underlineSelection() }
+            else it.controller.highlightSelection(color)
+        }
+        return row(bookId) { it.size == n + 1 }.first { it.text == word }.also { assertEquals(color, it.color) }
     }
 
-    private fun menuItem(text: String): UiObject2 {
-        dev.settled(By.text(text), 1_500)?.let { return it }
-        dev.settled(By.desc("More options"), 1_000)?.click()
-        return dev.settled(By.text(text), 3_000) ?: error("menu item \"$text\" not found")
-    }
+    /** A button of the selection card (C-124), by its spoken label. */
+    private fun cardButton(label: String): UiObject2 = dev.settled(By.desc(label), 3_000) ?: error("card button \"$label\" not found")
 
     private fun shot(name: String) = dev.takeScreenshot(File(inst.targetContext.getExternalFilesDir(null), name))
 
@@ -120,13 +118,12 @@ class HighlightsTest {
                 for (a in rows(bookId)) graph.annotations.remove(a.id) // a clean book
                 hr.still()
 
-                // 1. A real long-press + the menu's Highlight; then a green highlight and a blue underline.
+                // 1. A real long-press + the card's yellow dot; then a green highlight and a blue underline.
                 val sel = hr.longPress("Prince")
-                menuItem(Copy.selHighlight).click()
+                cardButton(Copy.highlightColorName("yellow")).click()
                 val prince = row(bookId) { l -> l.any { it.text == "Prince" } }.first { it.text == "Prince" }
                 assertEquals(sel.cfi, prince.cfi)
-                withTimeout(3_000) { c.state.first { it.highlightPicker != null } }
-                sc.onActivity { it.controller.dismissHighlightPicker() }
+                assertEquals("yellow", prince.color)
                 val genoa = hr.annotate(bookId, "Genoa", "green", underline = false)
                 val lucca = hr.annotate(bookId, "Lucca", "blue", underline = true)
                 val before = sc.waitDrawn(prince.id)

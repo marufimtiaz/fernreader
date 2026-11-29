@@ -47,11 +47,9 @@ class ReaderEngine(private val context: Context, private val server: BookContent
 
     val webView: WebView get() = view ?: create().also { view = it }
 
-    /** F-060: what our selection menu items do, and their titles (set by the activity; may be set before creation). */
-    var selectionActions: SelectionActionHandler? = null
-        set(v) { field = v; view?.selectionActions = v }
-    var selectionLabels: (SelectionAction) -> CharSequence = { it.name }
-        set(v) { field = v; view?.selectionLabels = v }
+    /** C-124: the card a text selection shows (the controller's; set by the activity, may be set before creation). */
+    var selectionCard: app.fernreader.reader.selection.SelectionCardModel? = null
+        set(v) { field = v; view?.selectionCard = v }
 
     /** Call after the first library frame has been drawn. Main thread. Throws if the WebView is too old. */
     fun prewarm() { webView; _created.value = true }
@@ -91,8 +89,7 @@ class ReaderEngine(private val context: Context, private val server: BookContent
             .addPathHandler("/book/", BookPathHandler(server))
             .build()
         val w = ReaderWebView(context)
-        w.selectionActions = selectionActions
-        w.selectionLabels = selectionLabels
+        w.selectionCard = selectionCard
         w.settings.javaScriptEnabled = true
         w.settings.allowFileAccess = false
         w.settings.allowContentAccess = false
