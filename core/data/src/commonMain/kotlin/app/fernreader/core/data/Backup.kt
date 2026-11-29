@@ -58,7 +58,7 @@ class Backup(
             annotations = d.annotations(),
             collections = db.collectionDao().all(),
             collectionBooks = db.collectionDao().memberships(),
-            settings = d.settings(),
+            settings = d.settings().filter { it.key !in SettingsStore.LOCAL_KEYS }, // C-122: tabs are this device's
         )
         return JSON.encodeToString(BackupFileV1.serializer(), file)
     }
@@ -185,6 +185,7 @@ class Backup(
         var settings = 0
         for (s in f.settings) {
             if (s.key == SettingsStore.LIBRARY_SCOPE && !s.deleted && !scopeUsable(s.json)) continue
+            if (s.key in SettingsStore.LOCAL_KEYS) continue // C-122: never another device's tabs
             val cur = d.setting(s.key)
             if (cur == null || s.updatedAt > cur.updatedAt) { d.upsertSetting(s.copy(id = cur?.id ?: s.id)); settings++ }
         }
