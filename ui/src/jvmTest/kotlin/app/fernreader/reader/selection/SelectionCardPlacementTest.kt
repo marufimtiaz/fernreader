@@ -69,17 +69,67 @@ class SelectionCardPlacementTest {
         assertEquals(400 + 50 + gap + ph, p.y)
     }
 
-    @Test fun the_model_shows_and_hides_and_reads_the_apps_when_it_opens() {
+    @Test fun the_model_reads_the_apps_once_per_card_and_a_hide_keeps_the_card() {
         var reads = 0
         val m = SelectionCardModel(apps = { reads++; listOf(TextAppAction("a/b", "Translate")) })
         assertFalse(m.shown)
         m.show(CardAnchor(WindowRect(0, 0, 10, 10)))
+        val session = m.ui.value!!.session
         m.show(CardAnchor(WindowRect(0, 20, 10, 30))) // moved: the same list
         assertEquals(1, reads)
         assertEquals(20, m.ui.value!!.anchor.text.top)
-        m.hide()
+        m.openMore()
+        m.hide() // a handle drag
         assertFalse(m.shown)
         m.show(CardAnchor(WindowRect(0, 0, 10, 10)))
+        assertEquals(1, reads)
+        assertEquals(session, m.ui.value!!.session, "the same card: it only fades back")
+        assertTrue(m.more.value, "the More list stays open over a drag")
+        m.close() // the selection ended
+        assertFalse(m.shown)
+        assertFalse(m.more.value)
+        m.show(CardAnchor(WindowRect(0, 0, 10, 10)))
         assertEquals(2, reads)
+        assertTrue(m.ui.value!!.session != session, "a new card: it scales in")
+    }
+
+    @Test fun more_opens_only_on_a_shown_card_and_back_leaves_it() {
+        val m = SelectionCardModel()
+        m.openMore()
+        assertFalse(m.more.value)
+        m.show(CardAnchor(WindowRect(0, 0, 10, 10)))
+        assertFalse(m.closeMore(), "nothing to go back from")
+        m.openMore()
+        assertTrue(m.closeMore())
+        assertFalse(m.more.value)
+        assertTrue(m.shown)
+    }
+
+    /** C-125: the card grown for the More list goes below when it no longer fits above, and stays inside the screen. */
+    @Test fun a_card_grown_for_the_more_list_is_placed_by_its_new_size() {
+        val sel = WindowRect(400, 700, 600, 750)
+        val small = place(sel, cardH = 130)
+        assertTrue(small.above)
+        val grown = place(sel, cardH = 700)
+        assertFalse(grown.above)
+        assertFalse(overlaps(grown, sel, 700))
+        assertTrue(grown.y + 700 <= screen.bottom - margin)
+    }
+
+    @Test fun the_side_margin_can_be_narrower_than_the_top_and_bottom_one() {
+        val p = placeSelectionCard(CardAnchor(WindowRect(0, 1000, 60, 1050)), w, h, ph, gap, margin, inset, screen, marginX = 11)
+        assertEquals(11, p.x)
+    }
+
+    /** C-125 (2): one row on a 393 dp phone (1080 px at 2.75) and the 411 dp emulator; two rows on a 360 dp phone. */
+    @Test fun the_buttons_fit_one_row_on_common_phones_and_wrap_on_narrow_ones() {
+        fun fits(widthPx: Int, density: Float, buttons: Int = 5): Boolean {
+            fun px(dp: Int) = Math.round(dp * density)
+            return cardFitsOneRow(widthPx - 2 * px(4), 6, px(28), buttons, px(40))
+        }
+        assertTrue(fits(1080, 2.75f), "393 dp")
+        assertTrue(fits(1080, 2.625f), "411 dp")
+        assertFalse(fits(1080, 3f), "360 dp")
+        assertTrue(fits(1080, 3f, buttons = 4), "360 dp without More")
     }
 }

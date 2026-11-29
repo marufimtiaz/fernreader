@@ -23,6 +23,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import app.fernreader.settled
+import app.fernreader.waitFresh
 import androidx.test.uiautomator.Until
 import app.fernreader.EpubReaderApp
 import app.fernreader.MainActivity
@@ -251,6 +252,10 @@ class PdfHighlightsTest {
     private fun card(ms: Long = 5_000): UiObject2 = dev.settled(By.desc(Copy.selCard), ms) ?: error("no selection card; screen: ${screenTexts()}")
     private fun cardBounds(): Rect { if (Build.VERSION.SDK_INT >= 34) inst.uiAutomation.clearCache(); return card().visibleBounds }
     private fun cardGone(ms: Long = 3_000): Boolean = dev.wait(Until.gone(By.desc(Copy.selCard)), ms)
+    /** The More list has gone (UiAutomator's node cache can keep a node Compose removed: [waitFresh]). */
+    private fun listGone(ms: Long = 3_000): Boolean = waitFresh(ms) { !dev.hasObject(By.desc("C124 Test Action")) }
+    /** The More list's test entry, once shown. */
+    private fun listEntry(): UiObject2 { assertTrue("the More list shows", waitFresh(3_000) { dev.hasObject(By.desc("C124 Test Action")) }); return button("C124 Test Action") }
     private fun button(label: String): UiObject2 = dev.settled(By.desc(label), 3_000) ?: error("card button \"$label\" not found; screen: ${screenTexts()}")
     private fun screenTexts() = dev.findObjects(By.textStartsWith("")).mapNotNull { it.text }.filter { it.isNotBlank() }
     /** No system floating toolbar: none of its usual item titles on screen (our card's buttons have no text nodes). */
@@ -284,11 +289,14 @@ class PdfHighlightsTest {
         longPress(h.at(0, box))
         assertEquals("Second", h.selection().text)
         val b = cardBounds()
-        File(ctx.getExternalFilesDir(null), "C124-pdf.png").also { dev.takeScreenshot(it) }
+        File(ctx.getExternalFilesDir(null), "C125-pdf.png").also { dev.takeScreenshot(it) }
         assertNoSystemToolbar()
         val word = h.screenRect(0, box)
         assertTrue("above the word (room above it on a fitted page): card $b, word $word", b.bottom <= word.top)
-        for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore)) button(l)
+        for (l in listOf(Copy.selUnderline, Copy.selCopy, Copy.selSearch, Copy.selShare, Copy.selMore)) {
+            val o = button(l)
+            assertTrue("$l is icon only (C-125)", o.text.isNullOrEmpty() && o.findObjects(By.textStartsWith("")).all { it.text.isNullOrEmpty() })
+        }
         assertTrue("pink (last used) is marked and still a button", button(Copy.highlightColorName("pink")).let { it.isChecked && it.isClickable })
         button(Copy.selUnderline).click()
         val id = h.bookId(paper)
@@ -395,8 +403,16 @@ class PdfHighlightsTest {
         longPress(h.at(0, withDoc(paper) { it.box(0, words, words + 5) }))
         h.selection()
         button(Copy.selMore).click()
-        val entry = button("C124 Test Action")
+        var entry = listEntry()
         assertTrue(card().visibleBounds.contains(entry.visibleBounds))
+        File(ctx.getExternalFilesDir(null), "C125-pdf-more-list.png").also { dev.takeScreenshot(it) }
+        // C-125 (3): Back returns to the colours and buttons, with the selection kept; More opens the list again.
+        dev.pressBack()
+        assertTrue("Back leaves the list", listGone())
+        cardBounds() // the card has shrunk back (200 ms) and stands still
+        assertTrue("the selection stays", h.onMain { h.view.marks.selection } != null)
+        button(Copy.selMore).click()
+        entry = listEntry()
         val (m, seen) = block(Intent.ACTION_PROCESS_TEXT)
         try {
             entry.click()

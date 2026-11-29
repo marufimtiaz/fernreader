@@ -113,7 +113,7 @@ class ReaderWebView(context: Context) : WebView(context) {
             finished = true
             view.removeCallbacks(unhide)
             if (view.mode === this) view.mode = null
-            card.hide()
+            card.close()
             callback.onDestroyActionMode(this)
         }
 

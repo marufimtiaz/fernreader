@@ -1321,6 +1321,20 @@ class ReaderControllerTest {
         assertTrue(c.state.value.open)
     }
 
+    @Test fun back_in_the_more_list_returns_to_the_card_and_a_second_back_closes_it() = runTest(dispatcher) {
+        val c = controller(); selected(c); reader.sent.clear()
+        c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
+        c.selectionCard.openMore()
+        assertTrue(c.selectionCard.more.value)
+        assertTrue(c.backInside())
+        assertFalse(c.selectionCard.more.value, "back on the colours and buttons")
+        assertTrue(c.selectionCard.shown, "the card stays")
+        assertEquals(emptyList<ToWeb>(), reader.sent, "the selection stays")
+        assertTrue(c.backInside())
+        assertFalse(c.selectionCard.shown)
+        assertEquals(listOf<ToWeb>(ToWeb.ClearSelection()), reader.sent)
+    }
+
     @Test fun a_page_turn_ends_the_selection_and_closes_the_card() = runTest(dispatcher) {
         val c = controller(); selected(c); reader.sent.clear()
         c.selectionCard.show(CardAnchor(WindowRect(0, 100, 50, 120)))
