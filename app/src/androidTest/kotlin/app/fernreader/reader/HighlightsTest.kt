@@ -268,4 +268,95 @@ class HighlightsTest {
             }
         }
     }
+
+    /**
+     * C-129, the owner's steps: a paragraph-long highlight; a word in it underlined, tapped, and switched to highlight on its
+     * sheet, three times: one highlight in the list each time, the sheet on it, the word's underline gone from the page;
+     * deleting it leaves nothing on the word. Then a pile of overlapping highlights (and an underline) put in the store
+     * shows merged when the book is opened again; the highlight and the underline on the word stay two.
+     */
+    @Test fun switching_underlines_inside_a_highlight_to_highlight_leaves_one_and_opening_merges_a_pile(): Unit = runBlocking {
+        val wp = warAndPeace()
+        val other = TestBooks.write(inst.targetContext, "hl-other-${System.nanoTime()}.epub", TestBooks.epub(id = "urn:uuid:hl-${System.nanoTime()}", chapters = 2, paragraphs = 10))
+        ActivityScenario.launch(MainActivity::class.java).use { sc ->
+            val hr = ReaderHarness(sc, this)
+            hr.ready()
+            val c = hr.a.controller
+            try {
+                hr.open(wp)
+                hr.tocJump("CHAPTER I"); hr.quiet()
+                val bookId = graph.library.knownBookId(SourceRef.File(wp.path))!!
+                for (a in rows(bookId)) graph.annotations.remove(a.id) // a clean book
+                hr.still()
+
+                hr.drain()
+                assertEquals("true", sc.js("window.__readerTest.selectSpan('Prince', 'Lucca')"))
+                hr.next(5_000) { e -> (e as? FromWeb.Selection)?.takeIf { it.cfi != null } }
+                sc.onActivity { it.controller.highlightSelection("yellow") }
+                val para = row(bookId) { it.size == 1 }.single()
+                val index = sc.waitDrawn(para.id).index
+                var underlineCfi = ""
+                for ((round, color) in listOf("blue", "green", "pink").withIndex()) {
+                    val u = hr.annotate(bookId, "Genoa", color, underline = true)
+                    underlineCfi = u.cfi
+                    val d = sc.waitDrawn(u.id)
+                    assertEquals("round $round: the underline is its own layer", 2, sc.js("window.__readerTest.overlayCount($index)").toInt())
+                    hr.drain()
+                    sc.tap(d.range!!, d.dpr)
+                    withTimeout(5_000) { c.state.first { it.annotationSheet?.id == u.id } }
+                    (dev.wait(Until.findObject(By.text(Copy.styleHighlight)), 3_000) ?: error("the sheet's Highlight button")).click()
+                    val merged = row(bookId) { l -> l.size == 1 && l.single().color == color }.single()
+                    assertEquals("the paragraph's id", para.id, merged.id)
+                    assertEquals(para.cfi, merged.cfi)
+                    assertEquals("highlight", merged.style)
+                    withTimeout(5_000) { c.state.first { it.annotationSheet?.id == para.id && it.annotationSheet?.color == color } }
+                    withTimeout(5_000) { while (sc.drawn(u.id) != null) delay(100) }
+                    sc.waitDrawn(para.id)
+                    assertEquals("one drawing on the page", 1, sc.js("window.__readerTest.overlayCount($index)").toInt())
+                    if (round == 0) { hr.still(); shot("C129-restyle-merged.png") }
+                    dev.findObject(By.text(Copy.done)).click()
+                    withTimeout(3_000) { c.state.first { it.annotationSheet == null } }
+                    hr.still()
+                }
+                assertEquals("one highlight in the list", listOf(para.id), c.state.value.annotations.map { it.id })
+
+                // Deleting it leaves nothing on the word.
+                val d = sc.waitDrawn(para.id)
+                hr.drain()
+                sc.tap(d.range!!, d.dpr)
+                withTimeout(5_000) { c.state.first { it.annotationSheet?.id == para.id } }
+                dev.wait(Until.findObject(By.text(Copy.removeHighlight)), 3_000)!!.click()
+                withTimeout(5_000) { while (sc.drawn(para.id) != null) delay(100) }
+                assertEquals(emptyList<Annotation>(), row(bookId) { it.isEmpty() })
+                assertEquals("nothing drawn on the word", 0, sc.js("window.__readerTest.overlayCount($index)").toInt())
+                hr.still(); shot("C129-deleted.png")
+
+                // A pile made before the fix: opening the book again shows it merged; the underline stays apart.
+                val pile = listOf("yellow", "green", "blue").map { col -> graph.annotations.add(bookId, underlineCfi, para.spineIndex, "Genoa", para.chapter, col, "highlight") }
+                val wide = graph.annotations.add(bookId, para.cfi, para.spineIndex, para.text, para.chapter, "pink", "highlight")
+                val under = graph.annotations.add(bookId, underlineCfi, para.spineIndex, "Genoa", para.chapter, "blue", "underline")
+                hr.open(other)
+                hr.open(wp); hr.quiet()
+                val after = row(bookId) { l -> l.size == 2 }
+                val h = after.single { it.style == "highlight" }
+                assertEquals("the earliest keeps its id", pile.first().id, h.id)
+                assertEquals(para.cfi, h.cfi)
+                assertEquals("the most recently updated one's colour", wide.color, h.color)
+                assertEquals(under.id, after.single { it.style == "underline" }.id)
+                sc.waitDrawn(h.id); sc.waitDrawn(under.id)
+                assertEquals(2, sc.js("window.__readerTest.overlayCount(${sc.waitDrawn(h.id).index})").toInt())
+                sc.onActivity { it.controller.showToc(); it.controller.selectContentsTab(ContentsTab.Highlights) }
+                assertTrue(dev.wait(Until.hasObject(By.desc(Copy.removeHighlightFromList)), 5_000))
+                assertEquals(2, dev.findObjects(By.desc(Copy.removeHighlightFromList)).size)
+                delay(500); shot("C129-opened-merged.png")
+                sc.onActivity { it.controller.hideToc() }
+            } finally {
+                dev.pressBack(); hr.still()
+                graph.library.knownBookId(SourceRef.File(wp.path))?.let { id -> for (a in rows(id)) graph.annotations.remove(a.id) }
+                sc.onActivity { it.controller.updateSettings { ReaderSettings() } }
+                hr.a.settingsStored()
+                hr.stop()
+            }
+        }
+    }
 }
