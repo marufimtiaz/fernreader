@@ -230,8 +230,11 @@ class AnnotationUnionTest {
         val m = assertIs<Merge>(AnnotationUnion.restyle(listOf(para, word), word, "highlight", crossPages = false))
         assertEquals("pdf:p=4;c=0-200", m.cfi)
         val cross = pdf("cross", "pdf:p=3;c=900-4:60")
-        assertEquals(Add, AnnotationUnion.restyle(listOf(cross, word), word, "highlight", crossPages = false))
-        assertEquals("pdf:p=3;c=900-4:60", assertIs<Merge>(AnnotationUnion.restyle(listOf(cross, word), word, "highlight")).cfi)
+        val across = pdf("across", "pdf:p=4;c=55-70", style = "underline")
+        assertEquals(Add, AnnotationUnion.restyle(listOf(cross, across), across, "highlight", crossPages = false), "overlapping a cross-page one, single-page mode")
+        assertEquals("pdf:p=3;c=900-4:70", assertIs<Merge>(AnnotationUnion.restyle(listOf(cross, across), across, "highlight")).cfi)
+        // inside the cross-page one: joins it in either mode (the union is that one's range)
+        assertEquals("pdf:p=3;c=900-4:60", assertIs<Merge>(AnnotationUnion.restyle(listOf(cross, word), word, "highlight", crossPages = false)).cfi)
     }
 
     @Test fun tidy_finds_nothing_when_none_overlap() {

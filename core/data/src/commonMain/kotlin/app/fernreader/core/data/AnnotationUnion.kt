@@ -128,12 +128,15 @@ object AnnotationUnion {
     /**
      * C-129: [a] (one of [existing], or not yet in it) becomes [style]. If it overlaps annotations of that style, or lies
      * inside one, they and it become one by the rule of [plan], in [a]'s colour (inside one: that one's range): a [Merge]
-     * whose members include [a]. Otherwise [Add]: only its style changes. [crossPages] as for [plan], from [a]'s page.
+     * whose members include [a]. Otherwise [Add]: only its style changes. [crossPages] as for [plan], from [a]'s page (one
+     * that [a] lies inside joins in either mode).
      */
     fun restyle(existing: List<Annotation>, a: Annotation, style: String, crossPages: Boolean = true): Plan {
         val span = TextSpan.parse(a.cfi) ?: return Add
         val others = spans(existing.filter { it.id != a.id }, style)
-        val joined = grow(span, eligible(others, a.cfi, crossPages))
+        // single-page mode: one it lies inside joins too (as a selection inside one recolours it); the union is that one's
+        val inside = others.filter { it.span.contains(span) }
+        val joined = grow(span, (eligible(others, a.cfi, crossPages) + inside).distinct())
         if (joined.isEmpty()) return Add
         return merge(joined + Joined(a.copy(style = style), span), null, color = a.color)
     }

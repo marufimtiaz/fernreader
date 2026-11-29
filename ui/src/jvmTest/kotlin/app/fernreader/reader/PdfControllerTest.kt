@@ -272,6 +272,49 @@ class PdfControllerTest {
         assertEquals(listOf("highlight", "highlight", "underline"), store.annotations(bookId).first().map { it.style }.sorted())
     }
 
+    /**
+     * C-129 for PDFs, with the real store: overlapping highlights already in the store merge once the first page shows; an
+     * underline inside the merged highlight switched to highlight from its sheet joins it in its colour; deleting that
+     * leaves nothing; a highlight and an underline on the same words stay two.
+     */
+    @Test fun pdf_overlaps_merge_at_opening_and_on_a_style_switch() = runTest(dispatcher) {
+        val store = app.fernreader.core.data.AnnotationStore(db, clock)
+        val c = ReaderController(
+            web, opener, library, CompletableDeferred(PositionWriter.create(db, clock, appScope)), scope, WebTexts("missing"),
+            closeScope = appScope, settingsStore = MemSettings(), search = search, pdfReader = pdf, annotations = store,
+        )
+        c.open(ref); advanceUntilIdle(); pdf.events.emit(opened()); advanceUntilIdle()
+        val bookId = library.knownBookId(ref)!!
+        val a = store.add(bookId, "pdf:p=3;c=500-4:20", 3, "a", "Methods", "yellow", "highlight")
+        val b = store.add(bookId, "pdf:p=4;c=10-60", 4, "b", "Methods", "green", "highlight")
+        store.add(bookId, "pdf:p=4;c=10-25", 4, "b", "Methods", "blue", "underline")
+        pdf.events.emit(relocate(3)); pdf.events.emit(FromWeb.Painted(sessionId = SID)); runCurrent()
+        val ask = pdf.sent.filterIsInstance<ToWeb.RangeText>().single()
+        assertEquals("pdf:p=3;c=500-4:60", ask.cfi)
+        pdf.events.emit(FromWeb.RangeText(sessionId = SID, id = ask.id, text = "end of four\nstart of five")); advanceUntilIdle()
+        val merged = store.annotations(bookId).first().single { it.style == "highlight" }
+        assertEquals(a.id, merged.id)
+        assertEquals("pdf:p=3;c=500-4:60", merged.cfi)
+        assertEquals("green", merged.color, "the most recently updated one's colour")
+        assertEquals("end of four start of five", merged.text)
+        assertTrue(ToWeb.RemoveAnnotation(sessionId = SID, id = b.id) in pdf.sent)
+        assertEquals(listOf("highlight", "underline"), store.annotations(bookId).first().map { it.style }.sorted(), "the other layer stays")
+        // An underline inside it, switched to highlight from its sheet: joins it, single-page mode too (it lies inside).
+        pdf.events.emit(FromWeb.Selection(sessionId = SID, text = "five", cfi = "pdf:p=4;c=40-44", sectionIndex = 4)); advanceUntilIdle()
+        c.underlineSelection(); advanceUntilIdle()
+        val u = store.annotations(bookId).first().last { it.cfi == "pdf:p=4;c=40-44" }
+        pdf.events.emit(FromWeb.AnnotationTapped(sessionId = SID, id = u.id)); advanceUntilIdle()
+        c.setAnnotationStyle("highlight"); runCurrent()
+        val ask2 = pdf.sent.filterIsInstance<ToWeb.RangeText>().last()
+        pdf.events.emit(FromWeb.RangeText(sessionId = SID, id = ask2.id, text = "end of four\nstart of five")); advanceUntilIdle()
+        val highlights = store.annotations(bookId).first().filter { it.style == "highlight" }
+        assertEquals(listOf(a.id), highlights.map { it.id })
+        assertEquals(u.color, highlights.single().color)
+        assertEquals(a.id, c.state.value.annotationSheet?.id)
+        c.removeAnnotation(a.id); advanceUntilIdle()
+        assertEquals(listOf("pdf:p=4;c=10-25"), store.annotations(bookId).first().map { it.cfi }, "only the separate underline is left")
+    }
+
     companion object {
         const val SID = "p-1"
         const val PAGES = 10

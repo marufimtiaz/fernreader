@@ -1143,14 +1143,8 @@ class ReaderController(
                                 return@launch
                             }
                             is AnnotationUnion.Merge -> {
-                                val read = if (session === s) rangeText(s, s.map.cfiToVirtual(plan.cfi)) else null
-                                val union = read?.let(::annotationText)?.takeIf { it.isNotEmpty() } ?: AnnotationUnion.stitch(plan.pieces, text)
-                                val a = port.merge(plan.keep.id, plan.remove.map { it.id }, plan.cfi, plan.spineIndex, union, plan.chapter ?: chapter, color, plan.note)
+                                writeMerge(s, port, plan, color, style = null, newText = text, chapter = chapter)
                                     ?: continue // one of them changed meanwhile: plan again
-                                if (session !== s) return@launch
-                                probe.ev("annotation_merged", "${plan.remove.size + 1}")
-                                for (r in plan.remove) eraseAnnotation(s, r.id)
-                                drawAnnotation(s, a)
                                 return@launch
                             }
                         }
@@ -1166,6 +1160,73 @@ class ReaderController(
 
     /** C-127: one annotation write at a time, so two quick highlights plan from each other's result. */
     private val annotating = Mutex()
+
+    /**
+     * C-127/C-129, the one write of every merge (new, restyled, at opening): the union's text read by the page (stitched
+     * from the pieces' texts, [newText] for a new selection's, when it cannot), stored in one transaction in the plan's
+     * colour (or [color]) and [style] (null: the kept one's), and redrawn at once: the removed ones erased, the union
+     * drawn. Null when one of them changed meanwhile (nothing written; the caller plans again).
+     */
+    private suspend fun writeMerge(
+        s: Session, port: AnnotationPort, plan: AnnotationUnion.Merge, color: String, style: String?, newText: String, chapter: String,
+    ): Annotation? {
+        val read = if (session === s) rangeText(s, s.map.cfiToVirtual(plan.cfi)) else null
+        val union = read?.let(::annotationText)?.takeIf { it.isNotEmpty() } ?: AnnotationUnion.stitch(plan.pieces, newText)
+        val a = port.merge(plan.keep.id, plan.remove.map { it.id }, plan.cfi, plan.spineIndex, union, plan.chapter ?: chapter, plan.color ?: color, plan.note, style)
+            ?: return null
+        if (session !== s) return a
+        probe.ev("annotation_merged", "${plan.remove.size + 1}")
+        val gone = plan.remove.mapTo(HashSet()) { it.id }
+        s.annotationList = s.annotationList.filter { it.id !in gone }.map { if (it.id == a.id) a else it }
+        for (r in plan.remove) eraseAnnotation(s, r.id)
+        drawAnnotation(s, a)
+        return a
+    }
+
+    /**
+     * C-129: annotation [id], which has just become [style] (or come back with an undo, in its own style), joins the
+     * overlapping annotations of that style by the rule ([AnnotationUnion.restyle]), in its colour, with [note]. Called
+     * holding [annotating]. Returns the merged annotation, or null when nothing was joined ([write] then stores what
+     * changed, if anything) or the annotation is gone.
+     */
+    private suspend fun joinRestyled(s: Session, port: AnnotationPort, bookId: String, id: String, style: String, note: String?, write: suspend () -> Unit): Annotation? {
+        val crossPages = !s.pdf || web().flow == "scrolled"
+        for (attempt in 0..1) {
+            val existing = port.annotations(bookId).first()
+            val cur = existing.firstOrNull { it.id == id } ?: return null
+            when (val plan = AnnotationUnion.restyle(existing, cur.copy(note = note), style, crossPages)) {
+                is AnnotationUnion.Merge -> return writeMerge(s, port, plan, cur.color, style, newText = "", chapter = cur.chapter) ?: continue
+                else -> { write(); return null }
+            }
+        }
+        return null
+    }
+
+    /**
+     * C-129: annotations of one style that already overlap (made before the rule covered restyles, or brought by a backup)
+     * are merged once per opening, after the first page shows, in the most recently updated one's colour. No overlaps (the
+     * usual case): one sweep over the list off the main thread and nothing written.
+     */
+    private fun tidyAnnotations(s: Session, port: AnnotationPort, bookId: String) {
+        scope.launch {
+            try {
+                annotating.withLock {
+                    if (session !== s || bookFile?.unchanged() == false) return@launch
+                    val existing = port.annotations(bookId).first()
+                    val plans = withContext(background) { AnnotationUnion.tidy(existing) }
+                    for (plan in plans) {
+                        if (session !== s) return@launch
+                        writeMerge(s, port, plan, plan.color ?: plan.keep.color, style = null, newText = "", chapter = plan.chapter ?: plan.keep.chapter)
+                    }
+                    if (plans.isNotEmpty()) probe.ev("annotations_tidied", "${plans.size}")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed("merging highlights", e, showIfOpen = false)
+            }
+        }
+    }
 
     /** C-127: the page's text for the virtual range [cfi], or null (no answer in time, or it did not resolve). */
     private suspend fun rangeText(s: Session, cfi: String): String? {
@@ -1206,6 +1267,7 @@ class ReaderController(
         val port = annotations ?: return
         val bookId = s.bookId ?: return
         if (!s.painted || s.annotationJob != null) return
+        tidyAnnotations(s, port, bookId)
         s.annotationJob = scope.launch {
             try {
                 port.annotations(bookId).collect { list ->
@@ -1282,10 +1344,41 @@ class ReaderController(
         changeSheet { it.copy(color = color) }
     }
 
-    /** The sheet's Highlight | Underline toggle. */
+    /**
+     * The sheet's Highlight | Underline toggle: redrawn at once in the new style. C-129: it then joins the overlapping
+     * annotations of its new style by the overlap rule, in its colour, with the sheet's note; the sheet then shows the
+     * merged annotation (its own id may be gone). Nothing to join: only the style is stored.
+     */
     fun setAnnotationStyle(style: String) {
         if (style != AnnotationStyle.HIGHLIGHT && style != AnnotationStyle.UNDERLINE) return
-        changeSheet { it.copy(style = style) }
+        val s = session ?: return
+        val port = annotations ?: return
+        val bookId = s.bookId ?: return
+        val sh = _state.value.annotationSheet ?: return
+        if (sh.style == style) return
+        val a = s.annotationList.firstOrNull { it.id == sh.id } ?: return
+        val note = noteToStore(sh.note)
+        _state.update { it.copy(annotationSheet = sh.copy(style = style)) }
+        val changed = a.copy(style = style)
+        s.annotationList = s.annotationList.map { if (it.id == a.id) changed else it }
+        drawAnnotation(s, changed)
+        scope.launch {
+            try {
+                annotating.withLock {
+                    val m = joinRestyled(s, port, bookId, a.id, style, note) { port.update(a.id, style = style) } ?: return@launch
+                    if (session !== s) return@launch
+                    _state.update { st ->
+                        val open = st.annotationSheet
+                        if (open == null || (open.id != a.id && open.id != m.id)) st
+                        else st.copy(annotationSheet = AnnotationSheet(m.id, m.text, m.color, m.style, m.note ?: ""))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed("changing a highlight", e, showIfOpen = false)
+            }
+        }
     }
 
     private fun changeSheet(change: (AnnotationSheet) -> AnnotationSheet) {
@@ -1362,9 +1455,13 @@ class ReaderController(
         _state.update { it.copy(notice = null) }
         scope.launch {
             try {
-                val back = port.restore(a.id, a.note) ?: return@launch
-                if (session !== s) return@launch
-                drawAnnotation(s, back)
+                annotating.withLock {
+                    val back = port.restore(a.id, a.note) ?: return@launch
+                    if (session !== s) return@launch
+                    drawAnnotation(s, back)
+                    // C-129: what was added over it meanwhile joins it (the restored one is the latest change)
+                    s.bookId?.let { bookId -> joinRestyled(s, port, bookId, back.id, back.style, back.note) {} }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
