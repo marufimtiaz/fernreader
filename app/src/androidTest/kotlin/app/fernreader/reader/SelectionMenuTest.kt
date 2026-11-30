@@ -10,6 +10,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
+import android.util.Log
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -450,21 +452,36 @@ class SelectionMenuTest {
         return top
     }
 
+    /** C-130 (amends C-125 (1)): the card's colour is the reader panels' in every theme (pixels of both on screen). */
     @Test fun the_card_follows_the_reading_theme(): Unit = run { hr, sc ->
+        val dp = inst.targetContext.resources.displayMetrics.density
+        fun near(a: Int, b: Int) = Math.abs(Color.red(a) - Color.red(b)) <= 2 && Math.abs(Color.green(a) - Color.green(b)) <= 2 && Math.abs(Color.blue(a) - Color.blue(b)) <= 2
         for (t in listOf(ReadingThemeId.LIGHT, ReadingThemeId.WARM, ReadingThemeId.DARK, ReadingThemeId.BLACK)) {
+            val name = t.name.lowercase()
             sc.onActivity { it.controller.updateSettings { s -> s.copy(theme = t) } }
+            hr.quiet()
+            // The Contents panel: its colour beside the close icon (the bar's start padding: nothing drawn there but the panel).
+            sc.onActivity { it.controller.showToc() }
+            assertTrue(dev.wait(Until.hasObject(By.text(Copy.bookmarksTab)), 5_000))
+            delay(600) // the slide in
+            val pf = shot("C130-contents-$name.png")
+            val pb = BitmapFactory.decodeFile(pf.path)
+            val panel = pb.getPixel((2 * dp).toInt(), safeTop() + (32 * dp).toInt())
+            pb.recycle()
+            sc.onActivity { it.controller.hideToc() }
+            withTimeout(5_000) { hr.a.controller.state.first { !it.tocVisible } }
             hr.quiet()
             hr.longPress("Prince")
             val b = cardBounds()
-            val f = shot("C125-epub-${t.name.lowercase()}.png")
+            delay(300) // the card's appearance animation
+            val f = shot("C130-card-$name.png")
             val bmp = BitmapFactory.decodeFile(f.path)
-            val dp = inst.targetContext.resources.displayMetrics.density
             val c = bmp.getPixel(b.left + (4 * dp).toInt(), b.centerY()) // the card's own colour, left of the first dot
             bmp.recycle()
-            // C-125 (1): white on Light and Sepia, dark grey #2C2C2E on Dark and Black; never the theme's tint
-            val want = if (t == ReadingThemeId.LIGHT || t == ReadingThemeId.WARM) Color.WHITE else Color.rgb(0x2C, 0x2C, 0x2E)
-            val near = Math.abs(Color.red(c) - Color.red(want)) <= 3 && Math.abs(Color.green(c) - Color.green(want)) <= 3 && Math.abs(Color.blue(c) - Color.blue(want)) <= 3
-            assertTrue("$t card colour #${Integer.toHexString(c)}, want #${Integer.toHexString(want)}", near)
+            val want = app.fernreader.reader.display.ReadingTheme.of(t, false).colorScheme().surfaceContainer.toArgb()
+            Log.i("SMT", "C130 $t card #${Integer.toHexString(c)} panel #${Integer.toHexString(panel)} scheme #${Integer.toHexString(want)}")
+            assertTrue("$t panel #${Integer.toHexString(panel)}, scheme #${Integer.toHexString(want)}", near(panel, want))
+            assertTrue("$t card #${Integer.toHexString(c)}, panel #${Integer.toHexString(panel)}", near(c, panel))
             dev.pressBack(); assertTrue(cardGone())
         }
     }

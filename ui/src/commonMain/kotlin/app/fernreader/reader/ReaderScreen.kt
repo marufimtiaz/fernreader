@@ -154,7 +154,7 @@ fun ReaderScreen(
         }
         if (s.searchVisible && s.error == null) SearchPanel(c.searcher, onDismiss = c::hideSearch, pageOf = c::searchHitPage)
         // C-124: the card over a text selection (placed and hidden by the view that owns the selection).
-        if (s.error == null) SelectionCardHost(c.selectionCard, settings.highlightColor, SelectionCardColors.of(shown.theme.resolve(systemDark)), remember(c) {
+        if (s.error == null) SelectionCardHost(c.selectionCard, settings.highlightColor, SelectionCardColors.of(MaterialTheme.colorScheme), remember(c) {
             SelectionCardActions(
                 color = { c.highlightSelection(it) }, underline = c::underlineSelection, copy = c::copySelection,
                 search = c::searchSelection, share = c::shareSelection, app = c::processTextSelection,
