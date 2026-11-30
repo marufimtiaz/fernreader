@@ -119,7 +119,9 @@ code. Versions are pinned by `reader-web/package-lock.json`.
 ## Vendored sources
 
 foliate-js: MIT, pinned at commit 78914aef4466eb960965702401634c2cb348e9b1 (78914ae), vendored in
-`reader-web/vendor/foliate-js/` (licence text in that directory; local changes logged in its `PATCHES.md`).
+`reader-web/vendor/foliate-js/` (licence text in that directory; local changes logged in its `PATCHES.md`). Since C-131
+this includes its MOBI/KF8 and FB2 converters, `mobi.js` and `fb2.js`, from the same commit (no further dependency:
+KF8 font inflation uses the platform's `DecompressionStream`, and zipped FB2 is unpacked by the app).
 
 ## Bundled fonts (M4, F-071)
 
