@@ -196,6 +196,24 @@ class HighlightsTest {
                 row(bookId) { l -> l.none { it.id == prince.id } }
                 assertEquals(Notice.HighlightRemoved, c.state.value.notice)
                 assertNotNull(sc.drawn(genoa.id))
+
+                // 7. C-130: it had a note, so the message offers Undo, which brings it back with its note and drawing.
+                dev.wait(Until.findObject(By.text(Copy.undo)), 3_000)!!.click()
+                row(bookId) { l -> l.any { it.id == prince.id && it.note == "Remember the salon" } }
+                withTimeout(3_000) { c.state.first { it.notice == null } }
+                val back = sc.waitDrawn(prince.id)
+                // A highlight without a note goes with no message.
+                val g = sc.waitDrawn(genoa.id)
+                hr.drain()
+                sc.tap(g.range!!, g.dpr)
+                withTimeout(5_000) { c.state.first { it.annotationSheet?.id == genoa.id } }
+                dev.wait(Until.findObject(By.text(Copy.removeHighlight)), 3_000)!!.click()
+                withTimeout(5_000) { while (sc.drawn(genoa.id) != null) delay(100) }
+                row(bookId) { l -> l.none { it.id == genoa.id } }
+                dev.waitForIdle(500)
+                assertNull(c.state.value.notice)
+                assertFalse("no Undo", dev.hasObject(By.text(Copy.undo)))
+                assertNotNull(back)
             } finally {
                 dev.pressBack(); hr.still()
                 graph.library.knownBookId(SourceRef.File(wp.path))?.let { id -> for (a in rows(id)) graph.annotations.remove(a.id) }

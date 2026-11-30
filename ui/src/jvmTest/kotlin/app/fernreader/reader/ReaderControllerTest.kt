@@ -1092,7 +1092,7 @@ class ReaderControllerTest {
         reader.events.emit(FromWeb.Relocate(sessionId = "s-1", cfi = cfi, fraction = 0.3, sectionIndex = 2, tocHref = "c1.xhtml", bookmarks = marks)); advanceUntilIdle()
     }
 
-    @Test fun bookmark_button_adds_the_page_start_with_chapter_and_a_visible_confirmation() = runTest(dispatcher) {
+    @Test fun bookmark_button_adds_the_page_start_with_chapter_and_no_message() = runTest(dispatcher) {
         val c = controller(); openedAt(c)
         assertFalse(c.state.value.bookmarked)
         c.toggleBookmark(); advanceUntilIdle()
@@ -1100,7 +1100,7 @@ class ReaderControllerTest {
         assertEquals(rangeCfi, b.cfi) // the page's location (a range from its first visible position), against the original documents
         assertEquals(2, b.spineIndex); assertEquals(0.3, b.fraction); assertEquals("One", b.chapter)
         assertEquals(library.knownBookId(ref), b.bookId)
-        assertEquals(Notice.BookmarkAdded, c.state.value.notice)
+        assertNull(c.state.value.notice) // C-130: the marker shows it
         assertTrue(c.state.value.bookmarked) // the marker shows at once, before the web side has answered
         assertEquals(listOf(b), c.state.value.bookmarks)
         assertEquals(ToWeb.SetBookmarks(sessionId = "s-1", cfis = listOf(rangeCfi)), reader.sent.filterIsInstance<ToWeb.SetBookmarks>().last())
@@ -1134,13 +1134,13 @@ class ReaderControllerTest {
         assertEquals(1, bookmarkPort.all.value.size)
     }
 
-    @Test fun bookmark_button_on_a_bookmarked_page_removes_it_with_a_confirmation() = runTest(dispatcher) {
+    @Test fun bookmark_button_on_a_bookmarked_page_removes_it_with_no_message() = runTest(dispatcher) {
         val c = controller(); openedAt(c)
-        c.toggleBookmark(); advanceUntilIdle(); c.dismissNotice()
+        c.toggleBookmark(); advanceUntilIdle()
         reader.events.emit(FromWeb.PageBookmarks(sessionId = "s-1", cfis = listOf(rangeCfi))); advanceUntilIdle()
         c.toggleBookmark(); advanceUntilIdle()
         assertEquals(emptyList(), bookmarkPort.all.value)
-        assertEquals(Notice.BookmarkRemoved, c.state.value.notice)
+        assertNull(c.state.value.notice) // C-130
         assertFalse(c.state.value.bookmarked)
         assertEquals(emptyList(), c.state.value.bookmarks)
         assertEquals(ToWeb.SetBookmarks(sessionId = "s-1", cfis = emptyList()), reader.sent.filterIsInstance<ToWeb.SetBookmarks>().last())
@@ -1223,7 +1223,7 @@ class ReaderControllerTest {
         c.toggleBookmark(); advanceUntilIdle()
         c.removeBookmark(c.state.value.bookmarks.single()); advanceUntilIdle()
         assertEquals(emptyList(), bookmarkPort.all.value)
-        assertEquals(Notice.BookmarkRemoved, c.state.value.notice)
+        assertNull(c.state.value.notice) // C-130
         assertFalse(c.state.value.bookmarked)
     }
 
@@ -1643,7 +1643,7 @@ class ReaderControllerTest {
 
     @Test fun undoing_a_removal_joins_what_was_highlighted_over_it_meanwhile() = runTest(dispatcher) {
         val c = controller(); openedAt(c); painted(c)
-        val p = stored(para(0, 20), 2, color = "yellow", text = "The quick brown fox ")
+        val p = stored(para(0, 20), 2, color = "yellow", text = "The quick brown fox ", note = "undo needs a note (C-130)")
         advanceUntilIdle()
         c.removeAnnotation(p.id); advanceUntilIdle()
         reader.events.emit(selection(text = "brown", cfi = para(10, 15))); advanceUntilIdle()
@@ -1747,6 +1747,29 @@ class ReaderControllerTest {
         assertNull(c.state.value.notice)
         c.undoRemoveAnnotation(); advanceUntilIdle()
         assertEquals(1, annotationPort.all.value.size) // undo works once
+    }
+
+    /** C-130: a highlight without a note goes with no message and no Undo; it also ends an earlier removal's Undo. */
+    @Test fun removing_a_highlight_without_a_note_shows_nothing() = runTest(dispatcher) {
+        val c = controller(); openedAt(c); painted(c)
+        val a = stored(para(0, 5), 2, note = "kept")
+        val b = stored(para(10, 15), 2)
+        advanceUntilIdle()
+        c.removeAnnotation(a.id); advanceUntilIdle()
+        assertEquals(Notice.HighlightRemoved, c.state.value.notice)
+        c.removeAnnotation(b.id); advanceUntilIdle()
+        assertNull(c.state.value.notice)
+        assertEquals(emptyList(), c.state.value.annotations)
+        c.undoRemoveAnnotation(); advanceUntilIdle()
+        assertEquals(emptyList(), annotationPort.all.value) // nothing to bring back
+        // A note typed in the open sheet but not yet saved counts.
+        val d = stored(para(20, 25), 2); advanceUntilIdle()
+        reader.events.emit(FromWeb.AnnotationTapped(sessionId = "s-1", id = d.id)); advanceUntilIdle()
+        c.editNote("just typed")
+        c.removeAnnotation(d.id); advanceUntilIdle()
+        assertEquals(Notice.HighlightRemoved, c.state.value.notice)
+        c.undoRemoveAnnotation(); advanceUntilIdle()
+        assertEquals("just typed", annotationPort.all.value.single().note)
     }
 
     @Test fun a_row_of_the_highlights_tab_jumps_to_its_virtual_cfi_and_closes_the_panel() = runTest(dispatcher) {

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +86,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.fernreader.core.data.HighlightColors
-import app.fernreader.core.data.ReadingThemeId
 import app.fernreader.ui.Copy
 import app.fernreader.ui.theme.AppIcons
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -217,18 +217,15 @@ class SelectionCardActions(
 
 
 /**
- * C-125 (1): the card's own neutral colours, standing apart from the page: white on Light and Sepia, dark grey on Dark and
- * Black, never the theme's tint; [outline] a hairline (Light only).
+ * C-130 (amends C-125 (1)): the card takes the reader panels' colours (the Contents panel and the annotation sheet) from
+ * the reading theme's [ColorScheme]: their surface, their content colour and their hairline ([ColorScheme.outlineVariant]),
+ * in every theme.
  */
 @Immutable
 data class SelectionCardColors(val surface: Color, val content: Color, val outline: Color?) {
     companion object {
-        /** [theme]: the theme the page shows (resolved, so never SYSTEM). */
-        fun of(theme: ReadingThemeId): SelectionCardColors = when (theme) {
-            ReadingThemeId.DARK, ReadingThemeId.BLACK -> SelectionCardColors(Color(0xFF2C2C2E), Color(0xFFE8E8EA), null)
-            ReadingThemeId.WARM -> SelectionCardColors(Color.White, Color(0xFF1F1F1F), null)
-            ReadingThemeId.SYSTEM, ReadingThemeId.LIGHT -> SelectionCardColors(Color.White, Color(0xFF1F1F1F), Color(0x29000000))
-        }
+        /** [scheme]: the reader's colour scheme (ReadingTheme.colorScheme()), the one its panels are drawn with. */
+        fun of(scheme: ColorScheme): SelectionCardColors = SelectionCardColors(scheme.surfaceContainer, scheme.onSurface, scheme.outlineVariant)
     }
 }
 
