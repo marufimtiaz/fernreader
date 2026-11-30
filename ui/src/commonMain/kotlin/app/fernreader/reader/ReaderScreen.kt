@@ -175,7 +175,7 @@ fun ReaderScreen(
                 action = if (undo) { { TextButton(onClick = c::undoRemoveAnnotation) { Text(Copy.undo) } } } else null,
             ) {
                 Text(when (it) { Notice.HitNotFound -> Copy.hitNotFound; Notice.NoAppForLink -> Copy.noAppForLink; Notice.MissingTarget -> Copy.missingTarget
-                    Notice.BookmarkAdded -> Copy.bookmarkAdded; Notice.BookmarkRemoved -> Copy.bookmarkRemoved; Notice.HighlightRemoved -> Copy.highlightRemoved })
+                    Notice.HighlightRemoved -> Copy.highlightRemoved })
             }
         }
         // C-083: "Go to page" from the page label in the bottom bar (Book pages).

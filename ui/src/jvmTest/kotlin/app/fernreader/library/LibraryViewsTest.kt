@@ -40,9 +40,12 @@ class LibraryViewsTest {
             books.update { l -> l.map { if (it.id in bookIds) it.copy(collectionIds = it.collectionIds - id) else it } }
         val hidden = mutableListOf<String>()
         val deleted = mutableListOf<Pair<List<String>, Boolean>>()
+        /** Files the next delete fails to remove. */
+        var failNext = 0
         override suspend fun hide(bookIds: List<String>) { hidden += bookIds; books.update { l -> l.filter { it.id !in bookIds } } }
         override suspend fun deleteBooks(bookIds: List<String>, deleteFiles: Boolean): app.fernreader.core.data.DeleteResult {
-            deleted += bookIds to deleteFiles; books.update { l -> l.filter { it.id !in bookIds } }; return app.fernreader.core.data.DeleteResult(if (deleteFiles) bookIds.size else 0, 0)
+            deleted += bookIds to deleteFiles; books.update { l -> l.filter { it.id !in bookIds } }; val failed = failNext.also { failNext = 0 }
+            return app.fernreader.core.data.DeleteResult(if (deleteFiles) bookIds.size - failed else 0, failed)
         }
     }
 
@@ -233,13 +236,27 @@ class LibraryViewsTest {
         assertEquals(LibraryLayout.GRID, s.ui.value.layout)
     }
 
-    @Test fun delete_selected_asks_ops_with_the_file_choice_and_reports() = runTest {
+    /** C-130: a delete that worked shows no message (the list shows it); one that failed for some books says how many. */
+    @Test fun delete_selected_asks_ops_with_the_file_choice_and_reports_only_failures() = runTest {
         val s = state()
         s.startSelection("moby"); s.toggleSelection("old"); s.deleteSelected(deleteFiles = false); runCurrent()
         assertEquals(listOf(listOf("moby", "old") to false), ops.deleted)
         assertTrue(s.ui.value.selected.isEmpty())
-        assertEquals("Removed 2 books from the library", s.messages.receive())
+        assertTrue(s.messages.tryReceive().isFailure)
         s.startSelection("alice"); s.deleteSelected(deleteFiles = true); runCurrent()
-        assertEquals("Deleted 1 book and its file", s.messages.receive())
+        assertTrue(s.messages.tryReceive().isFailure)
+        ops.failNext = 1
+        s.startSelection("frank"); s.toggleSelection("dup"); s.deleteSelected(deleteFiles = true); runCurrent()
+        assertEquals("Deleted 2 books. 1 file couldn't be deleted, so its book is hidden instead.", s.messages.receive())
+    }
+
+    /** C-130: adding books to a collection shows no message; the collection's count and list show it. */
+    @Test fun adding_to_a_collection_shows_no_message() = runTest {
+        val s = state()
+        s.startSelection("alice"); s.createCollection("Classics", thenAddSelected = true); runCurrent()
+        val c = ops.collections.value.single().id
+        s.startSelection("frank"); s.addSelectedTo(c); runCurrent()
+        assertEquals(setOf("alice", "frank"), all.value.filter { c in it.collectionIds }.map { it.id }.toSet())
+        assertTrue(s.messages.tryReceive().isFailure)
     }
 }

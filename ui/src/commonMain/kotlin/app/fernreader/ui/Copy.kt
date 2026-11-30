@@ -62,12 +62,8 @@ object Copy {
     fun alsoDeleteFiles(files: Int) = if (files == 1) "Also delete the file from the device" else "Also delete the files from the device ($files)"
     const val deleteFiles = "Delete"
     fun books(n: Int) = if (n == 1) "1 book" else "$n books"
-    fun deletedMessage(n: Int, files: Boolean, failed: Int) = when {
-        !files -> "Removed ${books(n)} from the library"
-        failed > 0 -> "Deleted ${books(n)}. ${if (failed == 1) "1 file" else "$failed files"} couldn't be deleted, so ${if (failed == 1) "its book is" else "their books are"} hidden instead."
-        else -> "Deleted ${books(n)} and ${if (n == 1) "its file" else "their files"}"
-    }
-    fun added(n: Int, collection: String) = "Added ${books(n)} to “$collection”"
+    fun deleteFailed(n: Int, failed: Int) =
+        "Deleted ${books(n)}. ${if (failed == 1) "1 file" else "$failed files"} couldn't be deleted, so ${if (failed == 1) "its book is" else "their books are"} hidden instead."
     const val openBook = "Open book"
     const val libraryEmpty = "No books found on this device yet. Rescan after adding EPUB or PDF files, or open one directly."
     const val looking = "Looking for books…"
@@ -306,8 +302,6 @@ object Copy {
     const val search = "Search"
     const val addBookmark = "Add bookmark"
     const val removeBookmark = "Remove bookmark"
-    const val bookmarkAdded = "Bookmark added"
-    const val bookmarkRemoved = "Bookmark removed"
     /** Describes the ribbon drawn on a bookmarked page. */
     const val bookmarkedPage = "Bookmarked page"
     const val bookmarksTab = "Bookmarks"

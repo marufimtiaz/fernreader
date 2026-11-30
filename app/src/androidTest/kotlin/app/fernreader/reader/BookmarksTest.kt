@@ -28,6 +28,12 @@ class BookmarksTest {
     /** Compose sends no event for a tab switch, so UiAutomation's node cache keeps the old tab's rows (API 34+). */
     private fun clearCache() { dev.waitForIdle(300); if (android.os.Build.VERSION.SDK_INT >= 34) inst.uiAutomation.clearCache() }
 
+    /** C-130: a bookmark change shows no bottom message (the marker and the button show it). */
+    private fun noMessage(c: ReaderController) {
+        dev.waitForIdle(500)
+        assertEquals(null, c.state.value.notice)
+    }
+
     private fun showControls(h: ReaderHarness) {
         dev.click(dev.displayWidth / 2, dev.displayHeight / 2)
         assertTrue(dev.wait(Until.hasObject(By.desc(Copy.contents)), 3_000))
@@ -44,11 +50,11 @@ class BookmarksTest {
             val c = h.a.controller
             assertFalse(c.state.value.bookmarked)
 
-            // Add: confirmation, filled button and the marker on the page (visible with the controls hidden too)
+            // Add: no message (C-130), filled button and the marker on the page (visible with the controls hidden too)
             showControls(h)
             dev.findObject(By.desc(Copy.addBookmark)).click()
-            assertTrue("confirmation", dev.wait(Until.hasObject(By.text(Copy.bookmarkAdded)), 3_000))
             withTimeout(5_000) { c.state.first { it.bookmarked && it.bookmarks.size == 1 } }
+            noMessage(c)
             val bookmark = c.state.value.bookmarks.single()
             assertEquals(here.cfi, bookmark.cfi)
             assertEquals(here.sectionIndex, bookmark.spineIndex)
@@ -92,7 +98,7 @@ class BookmarksTest {
             dev.findObject(By.desc(Copy.removeBookmark)).click()
             // (UiAutomator's view of a changed Compose node can lag, so what disappears is checked in the state)
             withTimeout(5_000) { c.state.first { it.bookmarks.isEmpty() && !it.bookmarked } }
-            assertEquals(Notice.BookmarkRemoved, c.state.value.notice)
+            noMessage(c)
             dev.findObject(By.desc(Copy.close)).click()
             assertTrue(dev.wait(Until.gone(By.desc(Copy.bookmarkedPage)), 3_000))
 
@@ -102,8 +108,8 @@ class BookmarksTest {
             dev.click(at.x, at.y)
             withTimeout(5_000) { c.state.first { it.bookmarked } }
             dev.click(at.x, at.y) // the same button, filled now
-            withTimeout(5_000) { c.state.first { it.notice == Notice.BookmarkRemoved } }
             withTimeout(5_000) { c.state.first { !it.bookmarked && it.bookmarks.isEmpty() } }
+            noMessage(c)
             h.stop()
         }
     }

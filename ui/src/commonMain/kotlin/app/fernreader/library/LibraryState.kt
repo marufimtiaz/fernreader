@@ -207,7 +207,7 @@ class LibraryState(
     /** C-074: folds or unfolds a folder's subfolders in the drawer (they start folded). */
     fun toggleDrawerFolder(path: String) = edit { it.copy(drawerExpanded = if (path in it.drawerExpanded) it.drawerExpanded - path else it.drawerExpanded + path) }
     private val _messages = Channel<String>(Channel.BUFFERED)
-    /** Short confirmations ("Added 3 books to “Classics”"), each shown once by the screen's snackbar. */
+    /** C-130: only what failed or could not be done (a delete that failed for some books), each shown once by the screen's snackbar. */
     val messages: ReceiveChannel<String> = _messages
     private fun say(m: String) { _messages.trySend(m) }
 
@@ -239,7 +239,7 @@ class LibraryState(
         scope.launch {
             val ops = ops ?: return@launch
             val id = ops.createCollection(name)
-            if (ids.isNotEmpty()) { ops.addToCollection(id, ids); say(Copy.added(ids.size, name.trim())) }
+            if (ids.isNotEmpty()) ops.addToCollection(id, ids)
         }
     }
     fun renameCollection(id: String, name: String) { scope.launch { ops?.renameCollection(id, name) } }
@@ -249,8 +249,7 @@ class LibraryState(
     }
     fun addSelectedTo(collectionId: String) {
         val ids = takeSelection()
-        val name = ui.value.collections.firstOrNull { it.id == collectionId }?.name ?: ""
-        scope.launch { ops?.addToCollection(collectionId, ids); say(Copy.added(ids.size, name)) }
+        scope.launch { ops?.addToCollection(collectionId, ids) }
     }
     /** F-026 "add books from a picker inside the collection". */
     fun addToCurrentCollection(bookIds: List<String>) {
@@ -271,7 +270,7 @@ class LibraryState(
         if (ids.isEmpty()) return
         scope.launch {
             val r = ops?.deleteBooks(ids, deleteFiles) ?: return@launch
-            say(Copy.deletedMessage(ids.size, deleteFiles, r.failed))
+            if (r.failed > 0) say(Copy.deleteFailed(ids.size, r.failed)) // C-130: a full success shows in the list
         }
     }
 

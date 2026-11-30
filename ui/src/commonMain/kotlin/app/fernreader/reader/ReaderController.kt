@@ -74,7 +74,11 @@ sealed interface ReaderError {
 /** C-104: how long system bars swiped in over the fullscreen reader stay before they hide again by themselves. */
 const val BARS_REVEAL_MS = 3_000L
 
-enum class Notice { MissingTarget, HitNotFound, NoAppForLink, BookmarkAdded, BookmarkRemoved, HighlightRemoved }
+/**
+ * C-130: bottom messages only for what failed or could not be done, or for data just lost that Undo brings back;
+ * never to confirm a change the screen already shows.
+ */
+enum class Notice { MissingTarget, HitNotFound, NoAppForLink, HighlightRemoved }
 
 data class ReaderUiState(
     val open: Boolean = false,
@@ -903,8 +907,8 @@ class ReaderController(
      * F-041, the controls' bookmark button: a bookmark on the visible page is removed, otherwise the page is
      * bookmarked (the page's relocate CFI, a range from its first visible position, against the original documents;
      * a jump to it lands on that very page, which a bare point at a line break does not, see bridge-protocol.md.
-     * Also the book fraction, section and current chapter label). Both show a
-     * confirmation. Does nothing before the book is known and a location has arrived, or while the last tap is written.
+     * Also the book fraction, section and current chapter label). No message (C-130): the page marker and the button
+     * show it. Does nothing before the book is known and a location has arrived, or while the last tap is written.
      */
     fun toggleBookmark() {
         val s = session ?: return
@@ -923,14 +927,14 @@ class ReaderController(
                     if (session !== s) return@launch
                     s.bookmarkList = s.bookmarkList.filter { b -> here.none { it.id == b.id } }
                     s.marks = s.marks - here.map { s.map.cfiToVirtual(it.cfi) }.toSet()
-                    publishBookmarks(s, Notice.BookmarkRemoved)
+                    publishBookmarks(s)
                 } else {
                     if (bookFile?.unchanged() == false) return@launch // R-008: the book is closing; nothing goes into the old file's data
                     val b = port.add(bookId, s.map.cfiToOriginal(at.cfi), s.map.textToOriginal(TextPos(at.sectionIndex, 0)).spineIndex, at.fraction, chapter)
                     if (session !== s) return@launch
                     s.bookmarkList = s.bookmarkList + b
                     s.marks = s.marks + s.map.cfiToVirtual(b.cfi)
-                    publishBookmarks(s, Notice.BookmarkAdded)
+                    publishBookmarks(s)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -951,7 +955,7 @@ class ReaderController(
                 port.remove(b.id)
                 if (session !== s) return@launch
                 s.bookmarkList = s.bookmarkList.filter { it.id != b.id }
-                publishBookmarks(s, Notice.BookmarkRemoved)
+                publishBookmarks(s)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -967,11 +971,11 @@ class ReaderController(
         readerView.send(ToWeb.GoTo(target = s.map.cfiToVirtual(b.cfi)))
     }
 
-    /** Shows the session's list and page marker; [notice] is the confirmation of the change that caused it, if any. */
-    private fun publishBookmarks(s: Session, notice: Notice? = null) {
+    /** Shows the session's list and page marker. */
+    private fun publishBookmarks(s: Session) {
         if (session !== s) return
         val on = s.bookmarkList.any { s.map.cfiToVirtual(it.cfi) in s.marks }
-        _state.update { it.copy(bookmarks = s.bookmarkList, bookmarked = on, notice = notice ?: it.notice) }
+        _state.update { it.copy(bookmarks = s.bookmarkList, bookmarked = on) }
         requestListPages(s)
     }
 
@@ -1431,16 +1435,24 @@ class ReaderController(
         }
     }
 
-    /** The sheet's Remove, or the Highlights tab's remove button: erased at once, with Undo in the confirmation. */
+    /**
+     * The sheet's Remove, or the Highlights tab's remove button: erased at once. C-130: only an annotation with a note shows
+     * "Highlight removed" with Undo; a plain one goes with no message (and ends an earlier one's Undo).
+     */
     fun removeAnnotation(id: String) {
         val s = session ?: return
         val port = annotations ?: return
         val a = s.annotationList.firstOrNull { it.id == id } ?: return
         val sh = _state.value.annotationSheet
         s.annotationList = s.annotationList - a
-        s.removed = if (sh?.id == id) a.copy(note = noteToStore(sh.note)) else a
+        val removed = if (sh?.id == id) a.copy(note = noteToStore(sh.note)) else a
+        val undoable = !removed.note.isNullOrBlank()
+        s.removed = removed.takeIf { undoable }
         eraseAnnotation(s, id)
-        _state.update { st -> st.copy(annotationSheet = st.annotationSheet?.takeIf { it.id != id }, annotations = st.annotations.filter { it.id != id }, notice = Notice.HighlightRemoved) }
+        _state.update { st ->
+            st.copy(annotationSheet = st.annotationSheet?.takeIf { it.id != id }, annotations = st.annotations.filter { it.id != id },
+                notice = if (undoable) Notice.HighlightRemoved else st.notice.takeIf { it != Notice.HighlightRemoved })
+        }
         scope.launch {
             try { port.remove(id) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed("removing a highlight", e, showIfOpen = false) }
         }

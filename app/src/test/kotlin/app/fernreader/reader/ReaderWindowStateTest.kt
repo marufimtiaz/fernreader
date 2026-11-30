@@ -98,7 +98,7 @@ class ReaderWindowStateTest {
     /** I2 (review): a page turn (new location, chapter, marker) changes nothing the window depends on. */
     @Test fun window_inputs_do_not_change_on_a_page_turn() {
         val before = reading.copy(fraction = 0.1, currentTocHref = "c1.xhtml")
-        val after = before.copy(fraction = 0.2, currentTocHref = "c2.xhtml", bookmarked = true, notice = Notice.BookmarkAdded)
+        val after = before.copy(fraction = 0.2, currentTocHref = "c2.xhtml", bookmarked = true, notice = Notice.HitNotFound)
         assertEquals(ReaderWindowInputs.of(before), ReaderWindowInputs.of(after))
         assertFalse(ReaderWindowInputs.of(before) == ReaderWindowInputs.of(before.copy(chromeVisible = true)))
     }

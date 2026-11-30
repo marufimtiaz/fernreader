@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,6 +52,12 @@ class CollectionsUiTest {
 
     private fun text(t: String) = checkNotNull(device.wait(Until.findObject(By.text(t)), 10_000)) { "not shown: $t" }
 
+    /** C-130: no bottom message after a change the screen shows (the old confirmations started with these words). */
+    private fun noMessage() {
+        device.waitForIdle(500)
+        for (w in listOf("Added ", "Removed ", "Deleted ")) assertFalse("message '$w…' shown", device.hasObject(By.textStartsWith(w)))
+    }
+
     @Test fun classics_with_alice_and_frankenstein_then_library_only_delete(): Unit = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use { sc ->
             checkNotNull(device.wait(Until.findObject(By.desc(Copy.search)), 10_000)) { "no search icon" }.click() // C-077: the bar's search icon
@@ -65,6 +72,7 @@ class CollectionsUiTest {
             text(Copy.save).click()
             val c = withTimeout(5_000) { graph.library.collections().first { l -> l.any { it.name == "Classics" } } }.single { it.name == "Classics" }
             withTimeout(5_000) { graph.library.library().first { l -> l.count { c.id in it.collectionIds } == 2 } }
+            noMessage()
             // C-077: the bar is still the search field (no menu icon there); its close icon brings the menu icon back
             checkNotNull(device.wait(Until.findObject(By.desc(Copy.closeSearch)), 5_000)) { "no close-search icon" }.click()
             checkNotNull(device.wait(Until.findObject(By.desc(Copy.openMenu)), 5_000)).click()
@@ -79,6 +87,7 @@ class CollectionsUiTest {
             text(Copy.remove).click()
             withTimeout(5_000) { graph.library.hiddenBooks().first { l -> l.any { it.title == "Zq Alice" } } }
             assertTrue(File(dir, "alice.epub").exists())
+            noMessage()
             graph.scanner.scan(ScanScope.Folder(dir.path))
             assertTrue(graph.library.library().first().none { it.title == "Zq Alice" })
             graph.library.unhide(graph.library.hiddenBooks().first().filter { it.title == "Zq Alice" }.map { it.id })
