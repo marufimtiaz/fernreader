@@ -11,7 +11,8 @@ conversion for that: `EbookTextAgreementTest` against `bridge/fixtures/ebooks/te
 changing a patch to it, is a locator migration: bump `CONVERTER_VERSION` in `reader-web/src/reader/ebook.ts` and
 `core/ebook` (`Ebook.kt`), regenerate the golden file (`UPDATE_EBOOK_GOLDEN=1 npx vitest run test/ebook.test.ts`), fix
 core/ebook until the agreement test passes, and migrate the stored locators of those books. `test/ebook.test.ts` pins both
-files by SHA-256 so an update cannot slip in unnoticed.
+files by SHA-256 so an update cannot slip in unnoticed. A patch that leaves every document byte-identical (the
+2026-12-01 contents-label patch, checked against hashes made with upstream fb2.js) is not a migration.
 
 | Date | File | Change | Reason |
 |---|---|---|---|
@@ -42,3 +43,4 @@ files by SHA-256 so an update cannot slip in unnoticed.
 | 2026-11-13 | paginator.js | `margin-bottom` attribute (CSS length; `--_margin-bottom`, foliate's `margin` unless set): the grid row below the page and the footer's height. `margin` keeps the band above the page and every other use (`pagedLayout.margin`, image limits, scrolled section padding) | C-112: no page-number line under the page; the text runs down to the app's fixed bottom inset |
 | 2026-11-29 | epub.js | `Loader` remembers which href each blob: URL it made stands for (`#hrefs`, dropped on unref); `EPUB.hrefOf(url)` answers it | C-120: a tapped image's entry in the book, for the app's image viewer (sections show resources from blob: URLs) |
 | 2026-11-30 | mobi.js | KF8: a section's document type (XHTML, or HTML when the section is not valid XHTML) is decided per section, the first time it is parsed (`#typeOf`, `#parseSection`), and used by both `createDocument` and `loadSection`; upstream switched the whole book to HTML after the first invalid section, so a section's DOM (and the CFIs in it) depended on which sections were loaded before it | C-131 (2): converted documents must be deterministic |
+| 2026-12-01 | fb2.js | `getTitleText`: a title's contents label joins its lines (the converted `<p>` children) with a space, for the section entries and their sub-entries; upstream took the title's `textContent`, so `<title><p>A</p><p>B</p></title>` read "AB". Labels only: the section documents are byte-identical to upstream's (`test/ebook.test.ts`, C-132 (1)), so `CONVERTER_VERSION` stays | C-132 (1): FB2 contents labels |

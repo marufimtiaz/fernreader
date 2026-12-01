@@ -3,6 +3,8 @@ const normalizeWhitespace = str => str ? str
     .replace(/^[\t\n\f\r ]+/, '')
     .replace(/[\t\n\f\r ]+$/, '') : ''
 const getElementText = el => normalizeWhitespace(el?.textContent)
+// FernReader patch (C-132): a title's lines (its <p>, now <h1>, children) are joined with a space for contents labels
+const getTitleText = el => normalizeWhitespace(Array.from(el.childNodes, node => node.textContent).join(' '))
 
 const NS = {
     XLINK: 'http://www.w3.org/1999/xlink',
@@ -293,7 +295,7 @@ export const makeFB2 = async blob => {
                 el.querySelectorAll(':scope > section > .title'),
                 (el, index) => {
                     el.setAttribute(dataID, index)
-                    return { title: getElementText(el), index }
+                    return { title: getTitleText(el), index }
                 })
             return { ids, titles, el }
         })
@@ -308,9 +310,9 @@ export const makeFB2 = async blob => {
             const blob = new Blob([str], { type: MIME.XHTML })
             const url = URL.createObjectURL(blob)
             urls.push(url)
-            const title = normalizeWhitespace(
-                el.querySelector('.title, .subtitle, p')?.textContent
-                ?? (el.classList.contains('title') ? el.textContent : ''))
+            const first = el.querySelector('.title, .subtitle, p')
+            const title = first ? (first.classList.contains('title') ? getTitleText(first) : getElementText(first))
+                : el.classList.contains('title') ? getTitleText(el) : ''
             return {
                 ids, title, titles, load: () => url,
                 createDocument: () => new DOMParser().parseFromString(str, MIME.XHTML),
