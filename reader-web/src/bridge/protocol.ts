@@ -32,6 +32,8 @@ export type ToWeb =
   | { v: 1; type: 'addAnnotation'; sessionId: string; id: string; cfi: string; color: string; style: 'highlight' | 'underline' }
   /** F-060: remove the text selection (after a selection menu action). */
   | { v: 1; type: 'clearSelection' }
+  /** C-132 (6): a selection drag (the selecting finger moving, or a handle) started or ended: scrolled flow auto-scrolls at the edges meanwhile. */
+  | { v: 1; type: 'selectionDrag'; active: boolean; extend?: boolean; y?: number }
   /** F-061: the book's annotations (virtual CFIs), replacing the session's set; sent once the first page is painted. */
   | { v: 1; type: 'setAnnotations'; sessionId: string; items: { id: string; cfi: string; color: string; style: 'highlight' | 'underline' }[] }
   /** F-061: the annotation [id] was removed: its drawing goes at once. */
@@ -48,7 +50,7 @@ export type ToWeb =
    */
   | { v: 1; type: 'countPages'; sessionId: string; gen: number; run: boolean }
 
-export const TO_WEB_TYPES: ReadonlyArray<ToWeb['type']> = ['ping', 'open', 'close', 'next', 'prev', 'goTo', 'setSettings', 'goToFraction', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'rangeText', 'countPages']
+export const TO_WEB_TYPES: ReadonlyArray<ToWeb['type']> = ['ping', 'open', 'close', 'next', 'prev', 'goTo', 'setSettings', 'goToFraction', 'goToText', 'clearSearchHighlight', 'back', 'closeFootnote', 'setBookmarks', 'addAnnotation', 'clearSelection', 'setAnnotations', 'removeAnnotation', 'goToOffset', 'textOffsets', 'rangeText', 'countPages', 'selectionDrag']
 
 export type FromWeb =
   | { v: 1; type: 'ready'; engine: string }
@@ -77,6 +79,8 @@ export type FromWeb =
    * entry in the book (raster only), [alt] its text alternative ('' when none), [width]/[height] its displayed size in CSS
    * px. Nothing is selected for it. Taps on pictures stay `tap`s.
    */
+  /** C-132 (6): a dragged selection handle came to rest after the text scrolled under it (or moves again). */
+  | { v: 1; type: 'selectionHandle'; sessionId: string; resting: boolean }
   | { v: 1; type: 'imageLongPressed'; sessionId: string; path: string; alt: string; width: number; height: number }
   /** F-042: entries in the followed-links history after a push or a pop (0 = Back leaves the book); C-132 (7): the entries. */
   | { v: 1; type: 'history'; sessionId: string; depth: number; entries?: string[] }

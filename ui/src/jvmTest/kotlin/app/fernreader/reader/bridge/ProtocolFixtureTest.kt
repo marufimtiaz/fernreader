@@ -29,6 +29,7 @@ class ProtocolFixtureTest {
         assertEquals(FromWeb.History(sessionId = "s-1", depth = 1), decodeFromWeb(fixture("history")))
         assertEquals(FromWeb.History(sessionId = "s-1", depth = 2, entries = listOf("epubcfi(/6/4!/4/2/1:0)", "epubcfi(/6/8!/4/6/1:3)")), decodeFromWeb(fixture("historyEntries")))
         assertEquals(FromWeb.Footnote(sessionId = "s-1", open = true), decodeFromWeb(fixture("footnote")))
+        assertEquals(FromWeb.SelectionHandle(sessionId = "s-1", resting = true), decodeFromWeb(fixture("selectionHandle")))
         assertEquals(FromWeb.ExternalLink(sessionId = "s-1", href = "https://www.gutenberg.org/"), decodeFromWeb(fixture("externalLink")))
         assertEquals(FromWeb.Relocate(sessionId = "s-1", cfi = "epubcfi(/6/4!/4,/2/1:0,/6/1:5)", fraction = 0.12, sectionIndex = 1, tocHref = "OEBPS/c1.xhtml", page = 3, pages = 12, sectionFraction = 0.18, bookmarks = listOf("epubcfi(/6/4!/4/2/1:10)"), textOffset = 1800, textEnd = 2950),
             decodeFromWeb(fixture("relocate")))
@@ -63,6 +64,7 @@ class ProtocolFixtureTest {
             "goToFractionSeek" to ToWeb.GoToFraction(fraction = 0.25, id = 2),
             "addAnnotation" to ToWeb.AddAnnotation(sessionId = "s-1", id = "a-1", cfi = "epubcfi(/6/4!/4/2,/1:4,/1:9)", color = "yellow", style = "highlight"),
             "clearSelection" to ToWeb.ClearSelection(),
+            "selectionDrag" to ToWeb.SelectionDrag(active = true, extend = true, y = 0.95),
             "setAnnotations" to ToWeb.SetAnnotations(sessionId = "s-1", items = listOf(
                 WebAnnotation(id = "a-1", cfi = "epubcfi(/6/4!/4/2,/1:4,/1:9)", color = "yellow", style = "highlight"),
                 WebAnnotation(id = "a-2", cfi = "epubcfi(/6/8!/4/6,/1:0,/1:12)", color = "blue", style = "underline"),

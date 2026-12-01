@@ -65,6 +65,18 @@ import kotlinx.serialization.json.Json
     /** F-060: remove the text selection (after a selection menu action). */
     @Serializable @SerialName("clearSelection") data class ClearSelection(val v: Int = 1) : ToWeb
     /**
+     * C-132 (6): a selection drag started ([active]: the selecting finger moves past the slop, or a handle is dragged) or
+     * ended (the finger lifted): in scrolled flow the text scrolls by itself meanwhile when the selection's moving end
+     * is near the scroller's top or bottom edge. [extend]: the page also puts the selection's end under the held point as
+     * the text moves (the selecting finger); a handle extends it itself on its next move. [y]: the selecting finger's
+     * place, as a fraction of the view's height (the selection's end does not follow it into a band without text); sent
+     * again when it moves.
+     */
+    @Serializable @SerialName("selectionDrag") data class SelectionDrag(
+        val v: Int = 1, val active: Boolean, val extend: Boolean = false,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val y: Double? = null,
+    ) : ToWeb
+    /**
      * F-061: the book's annotations (virtual CFIs, book order), replacing the web side's set for the session. Sent once
      * per open after the first `painted`; later changes go as [AddAnnotation] / [RemoveAnnotation].
      */
@@ -159,6 +171,12 @@ import kotlinx.serialization.json.Json
      */
     @Serializable @SerialName("countReady") data class CountReady(val v: Int = 1, val sessionId: String, val gen: Int, val key: String) : FromWeb
     @Serializable @SerialName("tap") data class Tap(val v: Int = 1, val sessionId: String, val x: Double, val y: Double) : FromWeb
+    /**
+     * C-132 (6): a selection handle dragged in scrolled flow came to rest after the text scrolled under it ([resting]:
+     * its end has not moved for a moment: let go, or held still) or moves again (false). The WebView does not report a
+     * handle's release once the page scrolled under it (its selection menu stays hidden), so the card follows this.
+     */
+    @Serializable @SerialName("selectionHandle") data class SelectionHandle(val v: Int = 1, val sessionId: String, val resting: Boolean) : FromWeb
     /**
      * C-120: a long-press on a picture shown at least 80 dp both ways, not inside a link: [path] its (raster) entry in the
      * book, [alt] its text alternative ("" when none), [width]/[height] its displayed size in CSS px. Nothing was selected

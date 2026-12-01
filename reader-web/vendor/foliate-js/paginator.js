@@ -1641,6 +1641,23 @@ export class Paginator extends HTMLElement {
     get pages() {
         return Math.round(this.viewSize / this.size)
     }
+    /**
+     * LOCAL PATCH (C-132 (6)): the host's edge auto-scroll while a text selection is dragged in scrolled flow (horizontal
+     * writing): scrolls the text by [dy] CSS px as the user's own scrolling would, and returns how far it moved (0 at
+     * either end, in paged flow and in vertical writing).
+     */
+    autoScroll(dy) {
+        if (!this.scrolled || this.#vertical) return 0
+        const el = this.#container
+        const before = el.scrollTop
+        this.#userScroll()
+        el.scrollTop = before + dy
+        return el.scrollTop - before
+    }
+    /** LOCAL PATCH (C-132 (6)): the scroller's box in the host page (CSS px): where the edge zones are measured. */
+    get scrollerRect() {
+        return this.#container.getBoundingClientRect()
+    }
     scrollBy(dx, dy) {
         const delta = this.#vertical ? dy : dx
         const element = this.#container

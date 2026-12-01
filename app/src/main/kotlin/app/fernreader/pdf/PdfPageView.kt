@@ -22,6 +22,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import app.fernreader.core.pdf.PdfDest
 import app.fernreader.core.pdf.PdfDocument
+import app.fernreader.core.pdf.EdgeScroll
 import app.fernreader.core.pdf.PdfLayout
 import app.fernreader.core.pdf.PdfLink
 import app.fernreader.core.pdf.PdfLinkView
@@ -256,6 +257,7 @@ class PdfPageView(context: Context) : View(context) {
     }
 
     fun close() {
+        autoScrolled = false; stopAutoScroll() // nothing to report for a document that goes
         renderJob?.cancel(); renderJob = null
         slideAnim?.cancel(); slideAnim = null
         zoomAnim?.cancel(); zoomAnim = null
@@ -314,6 +316,7 @@ class PdfPageView(context: Context) : View(context) {
         if (paused == !foreground) return
         paused = !foreground
         if (paused) {
+            stopAutoScroll()
             renderJob?.cancel(); renderJob = null
             finishSlide()
             zoomAnim?.end()
@@ -573,7 +576,7 @@ class PdfPageView(context: Context) : View(context) {
         (if (saving()) listOf(shown.last + 1) else listOf(shown.first - 1, shown.last + 1))
             .filter { it in 0 until (layout?.pageCount ?: 0) && it !in shown }
 
-    private fun gestureActive() = dragging || scaling || flinging || zoomAnim != null || slideAnim != null && slideTo < 0
+    private fun gestureActive() = dragging || scaling || flinging || autoScrolling || zoomAnim != null || slideAnim != null && slideTo < 0
 
     private fun schedule() {
         if (paused || renderJob?.isActive == true) return
@@ -803,6 +806,63 @@ class PdfPageView(context: Context) : View(context) {
         listener?.onSettled()
     }
 
+    // ---- C-132 (6): edge auto-scroll while a selection is dragged (Scroll mode) ----
+
+    /** The strip scrolls by itself under a still finger near its top or bottom edge. */
+    private var autoScrolling = false
+    /** It moved the strip since it started (the view then settles when it stops). */
+    private var autoScrolled = false
+    private var autoFrameAt = 0L
+    private val autoScrollFrame = Runnable { autoScrollStep() }
+
+    /** Scroll mode, a handle or the selecting finger dragged: starts the auto-scroll when the finger is in an edge zone. */
+    private fun edgeScroll() {
+        if (autoScrolling || mode != PdfMode.SCROLL || paused) return
+        val y = marks.extendingAt ?: return
+        if (edgeSpeed(y) == 0f) return
+        autoScrolling = true; autoScrolled = false
+        autoFrameAt = SystemClock.uptimeMillis()
+        postOnAnimation(autoScrollFrame)
+    }
+
+    private fun edgeSpeed(y: Float): Float =
+        EdgeScroll.speed(y, 0f, height.toFloat(), EdgeScroll.ZONE_DP * density, EdgeScroll.MAX_DP_PER_S * density)
+
+    /**
+     * One frame: the strip moves at [EdgeScroll.speed] for the time since the last frame, and the selection follows to the
+     * text under the finger. Stops (no more frames) when the finger leaves the zone, the drag ends or the strip's end is
+     * reached; the next move of the finger starts it again.
+     */
+    private fun autoScrollStep() {
+        if (!autoScrolling) return
+        val l = layout
+        val y = marks.extendingAt
+        val now = SystemClock.uptimeMillis()
+        val dt = (now - autoFrameAt).coerceIn(1L, 50L) / 1000f
+        autoFrameAt = now
+        val speed = y?.let(::edgeSpeed) ?: 0f
+        if (l == null || speed == 0f || mode != PdfMode.SCROLL || paused) { stopAutoScroll(); return }
+        val before = visible()
+        val next = PdfZoom.pan(vp, 0f, speed * dt, l.content(page), width, height)
+        if (next.sameY(vp)) { stopAutoScroll(); return }
+        vp = next
+        autoScrolled = true
+        if (visible() != before) { trimTiles(); schedule() }
+        marks.autoScrolled()
+        invalidate()
+        postOnAnimation(autoScrollFrame)
+    }
+
+    private fun stopAutoScroll() {
+        if (!autoScrolling) return
+        autoScrolling = false
+        removeCallbacks(autoScrollFrame)
+        if (autoScrolled) { autoScrolled = false; settle() }
+    }
+
+    /** Tests: the edge auto-scroll is running. */
+    val isAutoScrolling: Boolean get() = autoScrolling
+
     // ---- touch ----
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -917,7 +977,8 @@ class PdfPageView(context: Context) : View(context) {
                 gestures.onTouchEvent(cancel); cancel.recycle()
                 velocity?.recycle(); velocity = null
                 dragging = false; swiping = false
-            }
+                stopAutoScroll()
+            } else edgeScroll()
             return true
         }
         scaler.onTouchEvent(ev)
