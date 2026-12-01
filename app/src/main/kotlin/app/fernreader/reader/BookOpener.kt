@@ -106,11 +106,15 @@ class BookOpener(
             }
             // C-122: a PDF shows in its own view, so the warm EPUB (the last book the WebView showed) stays warm: switching
             // back to it from the PDF's tab reuses it. It holds its file and parsed index only, and does no work.
-            if (pdf != null && looksLikePdf(opened.source)) return@withContext openPdf(ref, opened, pdf)
-            dropWarm()
+            // C-131: MOBI-family and FB2 files first: a print replica (AZW4) holds a PDF, often within its first KiB
             val sniff = try { EbookFiles.sniff(opened.source) } catch (e: Exception) { EbookSniff.OTHER }
             val ebookName = sniff == EbookSniff.OTHER && EbookFiles.isEbookName(runCatching { sources.displayName(ref) }.getOrNull() ?: ref.key)
-            if (sniff in EBOOK_SNIFFS || ebookName) return@withContext openEbook(ref, opened, keepSource = true) { EbookFiles.open(opened.source) }
+            if (sniff in EBOOK_SNIFFS || ebookName) {
+                dropWarm() // the WebView shows it
+                return@withContext openEbook(ref, opened, keepSource = true) { EbookFiles.open(opened.source) }
+            }
+            if (pdf != null && looksLikePdf(opened.source)) return@withContext openPdf(ref, opened, pdf)
+            dropWarm()
             val (zip, stamp) = try {
                 ZipReader.open(opened.source) to sources.stamp(ref)
             } catch (e: Exception) {

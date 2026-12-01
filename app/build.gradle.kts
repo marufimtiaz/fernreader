@@ -79,6 +79,8 @@ android {
     testOptions { animationsDisabled = true }
     // R-009: the instrumented old-backup restore reads the frozen v1 fixtures of core:data (never copied, never edited).
     sourceSets.getByName("androidTest").assets.directories += "../core/data/src/jvmTest/resources/backup"
+    // C-131: the generated MOBI/KF8/FB2 books and refused/broken files (tools/gen_ebooks.py, deterministic) as test assets.
+    sourceSets.getByName("androidTest").assets.directories += "../core/ebook/build/test-ebooks"
     // C-118: the generated test PDFs (TestPdfs) shared with core:pdf and core:data tests.
     sourceSets.getByName("androidTest").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
     sourceSets.getByName("test").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
@@ -125,6 +127,8 @@ val checkFdroidClean by tasks.registering {
     }
 }
 tasks.named("check") { dependsOn(checkFdroidClean) }
+
+tasks.matching { it.name.endsWith("AndroidTestAssets") }.configureEach { dependsOn(":core:ebook:generateTestEbooks") }
 
 // C-131: the generated MOBI/FB2 test books (tools/gen_ebooks.py) for the opener's unit tests.
 tasks.withType<Test>().configureEach {

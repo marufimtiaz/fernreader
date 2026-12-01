@@ -89,6 +89,10 @@ class BookOpenerEbookTest {
         )
         val o = opener(*cases.keys.toTypedArray())
         for ((name, want) in cases) assertEquals(name, OpenResult.Failed(want), o.open(ref(name)))
+        // with a PDF engine too: a print replica's embedded PDF never sends it to the PDF view
+        val withPdf = BookOpener(Sources(mapOf("/r.azw4" to bytes("print-replica.azw4"))), server, Dispatchers.Unconfined, warn = {},
+            pdf = PdfOpener { error("not a PDF book") })
+        assertEquals(OpenResult.Failed(OpenFailure.PRINT_REPLICA), withPdf.open(SourceRef.File("/r.azw4")))
     }
 
     /** Bytes flipped inside the text records: the headers are sound, so it opens; every section pass survives it. */
