@@ -87,12 +87,11 @@ class MainActivity : ComponentActivity() {
     var onAccessGranted: () -> Unit = {}
     private var resumedOnce = false
     /**
-     * How the open book came from another app (F-013). One activity instance only (singleTask: one reader engine, one
-     * opener). COLD: this activity was started for it, so Back finishes it. WARM: the app was already running, so Back
-     * returns to the library and moves the app to the back, revealing the calling app.
+     * How the open book came from another app (F-013) and where Back goes for it ([OpenWithBack]; C-132 (8): after the
+     * reader moved on to another tab, through the library first). One activity instance only (singleTask: one reader
+     * engine, one opener).
      */
-    private enum class View { NONE, COLD, WARM }
-    private var view = View.NONE
+    private val openWith = OpenWithBack()
     private var watch: FileWatch? = null
     private val probe = EventProbe { n, x -> Probe.ev(n, x) }
     private var webViewTooOld by mutableStateOf(false)
@@ -455,8 +454,11 @@ class MainActivity : ComponentActivity() {
      * for it. The controller closes the book shown before (its last position stored first) and opens this one where it
      * was left: switching tabs is this same open, with every open-time optimisation.
      */
-    fun openBook(ref: SourceRef) {
+    fun openBook(ref: SourceRef) = openBook(ref, fromIntent = false)
+
+    private fun openBook(ref: SourceRef, fromIntent: Boolean) {
         if (webViewTooOld) return
+        if (!fromIntent) openWith.openedInApp() // C-132 (8)
         Probe.ev("tap_book", ref.key)
         val graph = (application as EpubReaderApp).graph
         graph.tabs.open(ref.key)
@@ -501,17 +503,21 @@ class MainActivity : ComponentActivity() {
     fun closeTab(key: String) {
         val tabs = (application as EpubReaderApp).graph.tabs
         val wasCurrent = key == tabs.current
+        val bookId = tabs.state.value.tab(key)?.bookId
         tabs.close(key)
-        if (!wasCurrent || nav.top != Route.Reader) return
-        val next = tabs.current
-        if (next == null) leaveReader()
-        else { openBook(SourceRef.fromKey(next)); controller.showTabs() }
+        if (wasCurrent && nav.top == Route.Reader) {
+            val next = tabs.current
+            if (next == null) leaveReader()
+            else { openBook(SourceRef.fromKey(next)); controller.showTabs() }
+        }
+        controller.forgetLinkHistory(key, bookId) // C-132 (7): after the close above kept it
     }
 
     /** C-122: "Close all": no tabs, back to the library. */
     fun closeAllTabs() {
         (application as EpubReaderApp).graph.tabs.closeAll()
         if (nav.top == Route.Reader) leaveReader()
+        controller.forgetAllLinkHistories() // C-132 (7)
     }
 
     /**
@@ -561,8 +567,8 @@ class MainActivity : ComponentActivity() {
             }
             else -> null
         } ?: return false
-        view = if (cold) View.COLD else View.WARM
-        openBook(ref)
+        openWith.openedFromIntent(cold)
+        openBook(ref, fromIntent = true)
         return true
     }
 
@@ -577,15 +583,22 @@ class MainActivity : ComponentActivity() {
         watch?.stop(); watch = null
         controller.close()
         (application as EpubReaderApp).graph.covers.setPaused(false)
-        when (view) {
-            View.COLD -> finish()
-            View.WARM -> { view = View.NONE; nav.pop(); moveTaskToBack(true) }
-            View.NONE -> {
+        when (openWith.leaveReader()) {
+            OpenWithBack.Action.FINISH -> finish()
+            OpenWithBack.Action.LIBRARY_AND_BACKGROUND -> { nav.pop(); moveTaskToBack(true) }
+            OpenWithBack.Action.LIBRARY -> {
                 nav.pop(); Probe.ev("home_shown")
                 // R-005 (bench/robust_r005.sh): the first frame drawn with the library, after the Back key
                 if (Probe.enabled) window.decorView.postOnAnimation { window.decorView.post { Probe.ev("home_frame", "since_back_key=${SystemClock.uptimeMillis() - backKeyAt}") } }
             }
         }
+    }
+
+    /** C-132 (8): Back on the library after an open-with the reader moved on from: to the calling app; false: not that case. */
+    private fun backToCallingApp(): Boolean = when (openWith.backFromLibrary()) {
+        OpenWithBack.Action.FINISH -> { finish(); true }
+        OpenWithBack.Action.LIBRARY_AND_BACKGROUND -> { moveTaskToBack(true); true }
+        else -> false
     }
 
     /** Returns false when Back should leave the app. Leaving the reader never waits for the engine (R-005). */
@@ -594,7 +607,7 @@ class MainActivity : ComponentActivity() {
             if (!controller.backInside()) leaveReader() // C-122: the tabs stay
             true
         }
-        Route.Library -> library.back()
+        Route.Library -> library.back() || backToCallingApp()
         Route.Onboarding -> false
         else -> nav.pop() // settings, about, hidden books, licences, details
     }
