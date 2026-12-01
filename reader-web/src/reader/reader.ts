@@ -19,6 +19,7 @@ import { FootnotePopup } from './footnote'
 import { visibleBookmarks } from './bookmarks'
 import { imagePath, pressedImage } from './images'
 import { readSelection, SelectionReporter } from './selection'
+import { EdgeAutoScroll, type Point } from './autoscroll'
 import { AnnotationStore, annotationDraw, taggedDraw, type AnnotationChange, type AnnotationItem } from './annotations'
 import { applySettings as applyStyles, DEFAULT_SETTINGS, dimFactor, pagePaper, readerCss, THEMES, type WebSettings } from './styles'
 import { chapterEdgeLabel, chapterSpan, DEFAULT_CHAPTER_TEXTS, type ChapterTexts } from './chapters'
@@ -80,7 +81,8 @@ export class Reader {
   /**
    * F-042 followed-links history: the exact location (CFI) where each followed link was tapped, newest last. Only
    * links push; TOC, search and slider jumps do not (Back after them leaves the book). foliate's own view.history is
-   * not used: it also records every goTo and goToFraction. Reset per open; the app mirrors its depth (`history`).
+   * not used: it also records every goTo and goToFraction. Per open it starts with what the app hands over (C-132 (7):
+   * the tab's history from its last session, else empty); the app mirrors it (`history`: the depth and the entries).
    */
   private links: string[] = []
   /** F-043 note popup in the host page. */
@@ -94,6 +96,22 @@ export class Reader {
       this.bridge.send(s ? { v: 1, type: 'selection', sessionId, ...s } : { v: 1, type: 'selection', sessionId, text: '', cfi: null, sectionIndex: -1 })
     },
   )
+  /** C-132 (6): scrolled flow scrolls by itself while a selection is dragged near the scroller's top or bottom edge. */
+  private readonly autoscroll = new EdgeAutoScroll({
+    scroll: dy => this.view?.renderer?.autoScroll?.(dy) ?? 0,
+    area: () => {
+      const r = this.view?.renderer
+      if (!r?.scrolled || !r.scrollerRect) return null
+      const b = r.scrollerRect as DOMRect
+      return { top: Math.max(0, b.top), bottom: Math.min(window.innerHeight, b.bottom) }
+    },
+    focus: () => this.selectionFocus(),
+    extendTo: p => this.extendSelectionTo(p),
+    rest: resting => { if (this.sessionId) this.bridge.send({ v: 1, type: 'selectionHandle', sessionId: this.sessionId, resting }) },
+    now: () => performance.now(),
+    frame: cb => requestAnimationFrame(cb),
+    cancelFrame: id => cancelAnimationFrame(id),
+  })
   /**
    * F-060/F-061: the book's user annotations as the app sent them this session (`setAnnotations` + changes), per
    * section; drawn by the view's overlayer when their section has one (loaded now, or its `create-overlay` later).
@@ -327,6 +345,25 @@ export class Reader {
       footnote: () => this.popup.text(),
       /** F-042: entries in the followed-links history. */
       historyDepth: () => this.links.length,
+      /** C-132 (6): the edge auto-scroll is running. */
+      autoScrolling: () => this.autoscroll.running,
+      /** C-132 (6): why the edge auto-scroll last stopped, and where the zones and the selection's end are now. */
+      autoScrollStopped: () => {
+        const r = this.view?.renderer?.scrollerRect as DOMRect | undefined
+        const f = this.selectionFocus()
+        return `${this.autoscroll.stopped}; scroller ${r ? `${Math.round(r.top)}..${Math.round(r.bottom)}` : '-'} of ${window.innerHeight}; end ${f ? Math.round(f.y) : '-'}`
+      },
+      /** C-132 (6): the selection's moving end in host CSS px, or null. */
+      selectionFocus: () => this.selectionFocus(),
+      /** C-132 (6): the selected text's length (0: none). */
+      selectionLength: () => this.selected()?.sel.toString().length ?? 0,
+      /** C-132 (6): the selection's box in host CSS px ({x, y, w, h}), or null. */
+      selectionRect: () => {
+        const s = this.selected()
+        if (!s) return null
+        const b = s.sel.getRangeAt(0).getBoundingClientRect()
+        return { x: s.frame.left + b.left, y: s.frame.top + b.top, w: b.width, h: b.height }
+      },
       /**
        * Host-viewport rectangle (CSS px) of the first link in the shown sections whose text is [text], with the
        * device pixel ratio, so a test can tap it for real; null if there is none.
@@ -456,7 +493,7 @@ export class Reader {
             previousChapterUntitled: m.texts.previousChapterUntitled ?? DEFAULT_CHAPTER_TEXTS.previousChapterUntitled,
           }
           this.continued = new Set(m.continued ?? [])
-          void this.open(m.sessionId, m.position, m.texts.missingPart, m.format ?? 'epub'); break
+          void this.open(m.sessionId, m.position, m.texts.missingPart, m.format ?? 'epub', m.history ?? []); break
         case 'setSettings': this.setSettings(m.settings); break
         case 'goToFraction': this.enqueue({ kind: 'fraction', fraction: m.fraction, id: m.id }); break
         case 'close': this.close(); break
@@ -472,6 +509,7 @@ export class Reader {
         case 'setAnnotations': this.changeAnnotations(m.sessionId, s => s.replace(m.items)); break
         case 'removeAnnotation': this.changeAnnotations(m.sessionId, s => s.remove(m.id)); break
         case 'clearSelection': this.clearSelection(); break
+        case 'selectionDrag': this.autoscroll.setDragging(m.active, m.extend ?? false, m.y == null ? null : m.y * window.innerHeight); break
         case 'goToOffset': this.enqueue({ kind: 'offset', index: m.sectionIndex, offset: m.offset }); break
         case 'textOffsets': void this.textOffsets(m.sessionId, m.id, m.cfis); break
         case 'rangeText': void this.rangeText(m.sessionId, m.id, m.cfi); break
@@ -480,9 +518,10 @@ export class Reader {
     })
   }
 
-  private async open(sessionId: string, position: string | null, missingPart: string, format: 'epub' | EbookFormat = 'epub') {
+  private async open(sessionId: string, position: string | null, missingPart: string, format: 'epub' | EbookFormat = 'epub', history: string[] = []) {
     this.close()
     this.sessionId = sessionId
+    this.links = [...history] // C-132 (7): the tab's history from its last session (the app keeps it per tab)
     this.bookmarks = []
     this.annotations.clear()
     this.selection.reset()
@@ -1022,6 +1061,51 @@ export class Reader {
   }
 
   /** F-060: after a selection menu action the selection goes away (every loaded section). */
+  /** C-132 (6): the selected section's document and its frame's box in the host page, or null without a selection. */
+  private selected(): { doc: Document; sel: Selection; frame: DOMRect } | null {
+    for (const c of this.view?.renderer?.getContents?.() ?? []) {
+      try {
+        const doc = c.doc as Document | undefined
+        const sel = doc?.getSelection?.()
+        const frame = (doc?.defaultView?.frameElement as HTMLElement | null)?.getBoundingClientRect()
+        if (doc && sel && !sel.isCollapsed && sel.focusNode && frame) return { doc, sel, frame }
+      } catch { /* a document being unloaded */ }
+    }
+    return null
+  }
+
+  /** C-132 (6): the selection's moving end (its focus: the end a handle or the finger moves) in host coordinates. */
+  private selectionFocus(): Point | null {
+    const s = this.selected()
+    if (!s) return null
+    try {
+      const caret = s.doc.createRange()
+      caret.setStart(s.sel.focusNode!, s.sel.focusOffset)
+      caret.collapse(true)
+      const box = caret.getClientRects()[0]
+      if (box && (box.width > 0 || box.height > 0)) return { x: s.frame.left + box.left, y: s.frame.top + (box.top + box.bottom) / 2 }
+      // a caret between elements has no box: the selection's first or last line box, whichever end the focus is
+      const range = s.sel.getRangeAt(0)
+      const lines = range.getClientRects()
+      const atEnd = s.sel.focusNode === range.endContainer && s.sel.focusOffset === range.endOffset
+      const line = atEnd ? lines[lines.length - 1] : lines[0]
+      if (!line) return null
+      return { x: s.frame.left + (atEnd ? line.right : line.left), y: s.frame.top + (line.top + line.bottom) / 2 }
+    } catch { return null }
+  }
+
+  /** C-132 (6): the selection's moving end goes to the text under host point [p] (the anchor end stays). */
+  private extendSelectionTo(p: Point) {
+    const s = this.selected()
+    if (!s) return
+    try {
+      const x = Math.min(s.frame.width - 1, Math.max(0, p.x - s.frame.left))
+      const y = Math.min(s.frame.height - 1, Math.max(0, p.y - s.frame.top))
+      const caret = (s.doc as any).caretRangeFromPoint?.(x, y) as Range | null | undefined
+      if (caret) s.sel.extend(caret.startContainer, caret.startOffset)
+    } catch (e) { console.warn('selection extend failed', e) }
+  }
+
   private clearSelection() {
     for (const c of this.view?.renderer?.getContents?.() ?? []) {
       try { c.doc?.getSelection?.()?.removeAllRanges() } catch { /* a document being unloaded */ }
@@ -1108,7 +1192,7 @@ export class Reader {
   }
 
   private sendHistory() {
-    if (this.sessionId) this.bridge.send({ v: 1, type: 'history', sessionId: this.sessionId, depth: this.links.length })
+    if (this.sessionId) this.bridge.send({ v: 1, type: 'history', sessionId: this.sessionId, depth: this.links.length, entries: [...this.links] })
   }
 
   private sendFootnote(open: boolean) {
@@ -1129,6 +1213,7 @@ export class Reader {
       if (!sel || sel.isCollapsed) this.selectionStartedAt = 0
       else if (!this.selectionStartedAt) this.selectionStartedAt = Date.now()
       this.selection.changed()
+      this.autoscroll.selectionChanged()
     })
     doc.addEventListener('click', (e: MouseEvent) => {
       if (this.sessionId !== sessionId) return
@@ -1172,6 +1257,7 @@ export class Reader {
     this.bookmarks = []
     this.annotations.clear()
     this.selection.reset()
+    this.autoscroll.setDragging(false)
     this.token++ // invalidates any open still in flight
     if (this.countTimer) { clearTimeout(this.countTimer); this.countTimer = null }
     this.counter?.stop(); this.counter = null

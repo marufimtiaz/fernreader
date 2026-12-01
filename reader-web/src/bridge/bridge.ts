@@ -29,7 +29,8 @@ function validShape(m: Record<string, unknown>): boolean {
       return isStr(m.sessionId) && !!t && typeof t === 'object' && isStr(t.missingPart) &&
         chapterTexts.every(k => t[k] == null || isStr(t[k])) &&
         (m.continued == null || (Array.isArray(m.continued) && (m.continued as unknown[]).every(i => Number.isInteger(i) && (i as number) > 0))) &&
-        (m.position == null || isStr(m.position)) && (m.settings == null || validSettings(m.settings))
+        (m.position == null || isStr(m.position)) && (m.settings == null || validSettings(m.settings)) &&
+        (m.history == null || (Array.isArray(m.history) && (m.history as unknown[]).every(isStr)))
     }
     case 'goTo': return isStr(m.target) && (m.id == null || Number.isInteger(m.id))
     case 'goToText': return Number.isInteger(m.sectionIndex) && (m.sectionIndex as number) >= 0 && Number.isInteger(m.offset) &&
@@ -37,6 +38,7 @@ function validShape(m: Record<string, unknown>): boolean {
     case 'goToOffset': return Number.isInteger(m.sectionIndex) && (m.sectionIndex as number) >= 0 && Number.isInteger(m.offset) && (m.offset as number) >= 0
     case 'textOffsets': return isStr(m.sessionId) && Number.isInteger(m.id) && Array.isArray(m.cfis) && (m.cfis as unknown[]).every(isStr)
     case 'rangeText': return isStr(m.sessionId) && Number.isInteger(m.id) && isStr(m.cfi)
+    case 'selectionDrag': return typeof m.active === 'boolean' && (m.extend == null || typeof m.extend === 'boolean') && (m.y == null || Number.isFinite(m.y))
     case 'setBookmarks': return isStr(m.sessionId) && Array.isArray(m.cfis) && (m.cfis as unknown[]).every(isStr)
     case 'addAnnotation': return isStr(m.sessionId) && validAnnotation(m)
     case 'setAnnotations': return isStr(m.sessionId) && Array.isArray(m.items) && (m.items as unknown[]).every(validAnnotation)

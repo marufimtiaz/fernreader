@@ -268,9 +268,9 @@ class PdfSearchLinksTest {
         Log.i("EPR", "C118P4 index300 build ms=$build queryRare ms=$rare queryPhrase ms=$phrase queryCommon5000 ms=$common")
     }
 
-    /** The PDF's content digest, which its index is tied to. */
+    /** The key the PDF's index is tied to: its content digest with the PDF text version (C-132 (3), PdfIndexKey). */
     private fun digestOf(f: File): String = app.fernreader.core.epub.openFileSource(f.path).let { src ->
-        try { app.fernreader.core.pdf.PdfIdentity.parts(src).second } finally { src.close() }
+        try { app.fernreader.core.search.PdfIndexKey.of(app.fernreader.core.pdf.PdfIdentity.parts(src).second) } finally { src.close() }
     }
 
     @Test fun a_scanned_pdf_says_it_has_no_searchable_text() = run { h ->

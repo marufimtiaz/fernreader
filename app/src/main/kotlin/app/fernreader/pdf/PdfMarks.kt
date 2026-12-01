@@ -131,6 +131,8 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
     private var grabDx = 0f; private var grabDy = 0f
     private var dragJob: Job? = null
     private var dragAt: Pair<Float, Float>? = null
+    /** The dragging finger's last place (view px), for the edge auto-scroll (C-132 (6)). */
+    private var fingerX = 0f; private var fingerY = 0f
     /** The card is wanted (a settled selection); it is hidden meanwhile while the finger or the page moves. */
     private var cardOpen = false
 
@@ -358,6 +360,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
                 if (selection == null) return false
                 val h = handleAt(ev.x, ev.y) ?: return false
                 drag = h
+                fingerX = ev.x; fingerY = ev.y
                 val (p, r) = (if (h == Drag.FIRST) firstRect else lastRect)!!
                 if (mapped(p, r, tmp)) {
                     grabDx = ev.x - (if (h == Drag.FIRST) tmp.left + 1f else tmp.right - 1f)
@@ -368,6 +371,7 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
             }
             MotionEvent.ACTION_MOVE -> {
                 if (drag == Drag.NONE) return false
+                fingerX = ev.x; fingerY = ev.y
                 if (drag == Drag.WORD && !growing && kotlin.math.hypot(ev.x - pressX, ev.y - pressY) > touchSlop) {
                     growing = true // the long press's finger moves on: it grows the selection, the card steps aside
                     if (cardOpen) card?.hide()
@@ -391,6 +395,23 @@ internal class PdfMarks(private val view: View, private val host: PdfMarksHost) 
 
     /** True while a handle or a long press owns the finger. */
     val dragging: Boolean get() = drag != Drag.NONE
+
+    /**
+     * C-132 (6): a handle is dragged, or the long press's finger grows the selection (moved past the slop): the finger's
+     * view y, which the page view's edge auto-scroll follows; null otherwise (a still long press does not scroll).
+     */
+    val extendingAt: Float? get() = when {
+        selection == null -> null
+        drag == Drag.FIRST || drag == Drag.LAST || (drag == Drag.WORD && growing) -> fingerY
+        else -> null
+    }
+
+    /** C-132 (6): the page moved under the still finger (auto-scroll): the selection follows to the text now under it. */
+    fun autoScrolled() {
+        if (extendingAt == null) return
+        dragTo(fingerX - grabDx, fingerY - grabDy)
+        if (cardOpen) card?.hide()
+    }
 
     /** A tap with a selection on screen ends it (the tap does nothing else). Returns whether there was one. */
     fun tapEndsSelection(): Boolean {

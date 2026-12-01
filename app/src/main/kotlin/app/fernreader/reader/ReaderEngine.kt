@@ -90,6 +90,8 @@ class ReaderEngine(private val context: Context, private val server: BookContent
             .build()
         val w = ReaderWebView(context)
         w.selectionCard = selectionCard
+        // C-132 (6): the page's edge auto-scroll follows the selection drag
+        w.onSelectionDrag = { k, y -> send(ToWeb.SelectionDrag(active = k != SelectionDrag.Kind.NONE, extend = k == SelectionDrag.Kind.FINGER, y = y)) }
         w.settings.javaScriptEnabled = true
         w.settings.allowFileAccess = false
         w.settings.allowContentAccess = false
@@ -118,6 +120,8 @@ class ReaderEngine(private val context: Context, private val server: BookContent
             if (m is FromWeb.Ready) { _ready.value = true; Probe.ev("reader_ready") }
             // C-120: the long-press that opens the image viewer buzzes like a long-press on text (the WebView's own) does.
             if (m is FromWeb.ImageLongPressed) w.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            // C-132 (6): the card follows a handle that came to rest after the page scrolled under it (view-level only)
+            if (m is FromWeb.SelectionHandle) { w.handleResting(m.resting); return@addWebMessageListener }
             _events.emit(m)
         }
         Probe.ev("webview_created")

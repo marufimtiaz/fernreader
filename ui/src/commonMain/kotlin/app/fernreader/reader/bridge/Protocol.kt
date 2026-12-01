@@ -19,6 +19,11 @@ import kotlinx.serialization.json.Json
         @EncodeDefault(EncodeDefault.Mode.NEVER) val continued: List<Int>? = null,
         /** C-131: "mobi" or "fb2", read by foliate's converters from `<book>/book`; null for an EPUB. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val format: String? = null,
+        /**
+         * C-132 (7): the tab's followed-links history from its last session (F-042, oldest first), which the reader starts
+         * with instead of an empty one, so Back after a tab switch still returns to where each link was followed.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val history: List<String>? = null,
     ) : ToWeb
     @Serializable @SerialName("close") data class Close(val v: Int = 1) : ToWeb
     @Serializable @SerialName("next") data class Next(val v: Int = 1) : ToWeb
@@ -59,6 +64,18 @@ import kotlinx.serialization.json.Json
     ) : ToWeb
     /** F-060: remove the text selection (after a selection menu action). */
     @Serializable @SerialName("clearSelection") data class ClearSelection(val v: Int = 1) : ToWeb
+    /**
+     * C-132 (6): a selection drag started ([active]: the selecting finger moves past the slop, or a handle is dragged) or
+     * ended (the finger lifted): in scrolled flow the text scrolls by itself meanwhile when the selection's moving end
+     * is near the scroller's top or bottom edge. [extend]: the page also puts the selection's end under the held point as
+     * the text moves (the selecting finger); a handle extends it itself on its next move. [y]: the selecting finger's
+     * place, as a fraction of the view's height (the selection's end does not follow it into a band without text); sent
+     * again when it moves.
+     */
+    @Serializable @SerialName("selectionDrag") data class SelectionDrag(
+        val v: Int = 1, val active: Boolean, val extend: Boolean = false,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val y: Double? = null,
+    ) : ToWeb
     /**
      * F-061: the book's annotations (virtual CFIs, book order), replacing the web side's set for the session. Sent once
      * per open after the first `painted`; later changes go as [AddAnnotation] / [RemoveAnnotation].
@@ -155,6 +172,12 @@ import kotlinx.serialization.json.Json
     @Serializable @SerialName("countReady") data class CountReady(val v: Int = 1, val sessionId: String, val gen: Int, val key: String) : FromWeb
     @Serializable @SerialName("tap") data class Tap(val v: Int = 1, val sessionId: String, val x: Double, val y: Double) : FromWeb
     /**
+     * C-132 (6): a selection handle dragged in scrolled flow came to rest after the text scrolled under it ([resting]:
+     * its end has not moved for a moment: let go, or held still) or moves again (false). The WebView does not report a
+     * handle's release once the page scrolled under it (its selection menu stays hidden), so the card follows this.
+     */
+    @Serializable @SerialName("selectionHandle") data class SelectionHandle(val v: Int = 1, val sessionId: String, val resting: Boolean) : FromWeb
+    /**
      * C-120: a long-press on a picture shown at least 80 dp both ways, not inside a link: [path] its (raster) entry in the
      * book, [alt] its text alternative ("" when none), [width]/[height] its displayed size in CSS px. Nothing was selected
      * for it. A tap on a picture is a plain [Tap].
@@ -162,8 +185,14 @@ import kotlinx.serialization.json.Json
     @Serializable @SerialName("imageLongPressed") data class ImageLongPressed(
         val v: Int = 1, val sessionId: String, val path: String, val alt: String = "", val width: Int = 0, val height: Int = 0,
     ) : FromWeb
-    /** F-042: entries in the followed-links history after each push or pop; Back pops one while it is > 0. */
-    @Serializable @SerialName("history") data class History(val v: Int = 1, val sessionId: String, val depth: Int) : FromWeb
+    /**
+     * F-042: entries in the followed-links history after each push or pop; Back pops one while it is > 0. C-132 (7):
+     * [entries] are the history itself (oldest first), which the controller keeps for the tab across tab switches.
+     */
+    @Serializable @SerialName("history") data class History(
+        val v: Int = 1, val sessionId: String, val depth: Int,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val entries: List<String>? = null,
+    ) : FromWeb
     /** F-043: the footnote popup opened or closed (a tap outside closes it on the web side). */
     @Serializable @SerialName("footnote") data class Footnote(val v: Int = 1, val sessionId: String, val open: Boolean) : FromWeb
     /** F-044: an http(s) or mailto link was tapped (the web side drops every other scheme). */

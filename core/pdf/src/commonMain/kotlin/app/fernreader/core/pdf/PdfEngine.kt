@@ -78,8 +78,11 @@ data class PdfRect(val left: Float, val top: Float, val right: Float, val bottom
 /** [page] is -1 when the entry has no destination in this document. */
 data class PdfOutlineItem(val title: String, val page: Int, val children: List<PdfOutlineItem> = emptyList())
 
-/** A link on a page: to [page] inside the document, or to [uri] outside it (one of them is set). */
-data class PdfLink(val bounds: PdfRect, val page: Int?, val uri: String?)
+/**
+ * A link on a page: to [page] inside the document, or to [uri] outside it (one of them is set). C-132 (5): [dest] is where
+ * on [page] it points, when the engine can read it (null: the page's top).
+ */
+data class PdfLink(val bounds: PdfRect, val page: Int?, val uri: String?, val dest: PdfDest? = null)
 
 /** Where [PdfDocument.render] draws: a platform bitmap behind this (BitmapTarget on Android). */
 interface PdfRenderTarget {

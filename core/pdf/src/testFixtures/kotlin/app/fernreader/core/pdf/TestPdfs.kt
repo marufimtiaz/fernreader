@@ -9,9 +9,14 @@ package app.fernreader.core.pdf
 object TestPdfs {
     /**
      * A link annotation on page [page] (0-based) over [rect] (PDF points, origin bottom-left: x0, y0, x1, y1): to page
-     * [toPage] (a /Dest) or to [uri] (a URI action).
+     * [toPage] (a /Dest) or to [uri] (a URI action). C-132 (5): [view] is the destination's view after the page (PDF
+     * syntax, user space: "/XYZ 0 250 null", "/FitH 300", "/FitR 10 20 110 120"); [goToAction]: the destination is a
+     * GoTo action's /D instead of the annotation's /Dest.
      */
-    data class Link(val page: Int, val rect: List<Int>, val toPage: Int? = null, val uri: String? = null)
+    data class Link(
+        val page: Int, val rect: List<Int>, val toPage: Int? = null, val uri: String? = null,
+        val view: String = "/Fit", val goToAction: Boolean = false,
+    )
 
     /**
      * [title]/[author]: the Info dictionary entries (none when null). [id]: the first `/ID` element as hex (no `/ID`
@@ -66,7 +71,12 @@ object TestPdfs {
             objs += "<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${px.length} >>\nstream\n$px\nendstream"
         }
         for (l in links) {
-            val target = if (l.toPage != null) "/Dest [${pageIds[l.toPage]} 0 R /Fit]" else "/A << /S /URI /URI (${escape(l.uri!!)}) >>"
+            val dest = l.toPage?.let { "[${pageIds[it]} 0 R ${l.view}]" }
+            val target = when {
+                dest != null && l.goToAction -> "/A << /S /GoTo /D $dest >>"
+                dest != null -> "/Dest $dest"
+                else -> "/A << /S /URI /URI (${escape(l.uri!!)}) >>"
+            }
             objs += "<< /Type /Annot /Subtype /Link /Rect [${l.rect.joinToString(" ")}] /Border [0 0 0] $target >>"
         }
         if (outline.isNotEmpty()) {

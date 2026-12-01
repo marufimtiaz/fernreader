@@ -1037,6 +1037,71 @@ class ReaderControllerTest {
         assertFalse(c.backInside())
     }
 
+    // C-132 (7): each tab keeps its own link-back history across tab switches
+
+    private val refB = SourceRef.File("/books/b.epub")
+
+    /** Opens [r] as session [sid] (a tab switch when another book is open) and returns the `open` it sent. */
+    private suspend fun kotlinx.coroutines.test.TestScope.switchTo(c: ReaderController, r: SourceRef, sid: String, digest: Char): ToWeb.Open {
+        opener.next = OpenResult.Ok(sid, digest.toString().repeat(64), 100)
+        reader.sent.clear()
+        c.open(r); advanceUntilIdle()
+        val open = reader.sent.filterIsInstance<ToWeb.Open>().single()
+        reader.events.emit(opened(sid)); advanceUntilIdle()
+        reader.sent.clear()
+        return open
+    }
+
+    @Test fun c132_each_tab_keeps_its_link_history_across_switches() = runTest(dispatcher) {
+        val c = openBook()
+        reader.events.emit(FromWeb.History(sessionId = "s-1", depth = 2, entries = listOf("epubcfi(/6/2!/4/2)", "epubcfi(/6/4!/4/8)"))); advanceUntilIdle()
+        val b = switchTo(c, refB, "s-2", 'e')
+        assertNull(b.history, "the other tab has no history of its own")
+        assertFalse(c.backInside())
+        reader.events.emit(FromWeb.History(sessionId = "s-2", depth = 1, entries = listOf("epubcfi(/6/8!/4/2)"))); advanceUntilIdle()
+        val a = switchTo(c, ref, "s-3", 'd')
+        assertEquals(listOf("epubcfi(/6/2!/4/2)", "epubcfi(/6/4!/4/8)"), a.history)
+        // Back walks the restored history at once (R-005), then leaves.
+        assertTrue(c.backInside()); assertTrue(c.backInside()); assertFalse(c.backInside())
+        assertEquals(listOf<ToWeb>(ToWeb.Back(), ToWeb.Back()), reader.sent)
+        reader.events.emit(FromWeb.History(sessionId = "s-3", depth = 1, entries = listOf("epubcfi(/6/2!/4/2)")))
+        reader.events.emit(FromWeb.History(sessionId = "s-3", depth = 0, entries = emptyList())); advanceUntilIdle()
+        // The other tab's history is still its own.
+        assertEquals(listOf("epubcfi(/6/8!/4/2)"), switchTo(c, refB, "s-4", 'e').history)
+        assertTrue(c.backInside())
+        // The emptied tab hands over nothing.
+        assertNull(switchTo(c, ref, "s-5", 'd').history)
+        assertFalse(c.backInside())
+    }
+
+    @Test fun c132_a_back_not_yet_answered_is_not_handed_back() = runTest(dispatcher) {
+        val c = openBook()
+        reader.events.emit(FromWeb.History(sessionId = "s-1", depth = 2, entries = listOf("epubcfi(/6/2!/4/2)", "epubcfi(/6/4!/4/8)"))); advanceUntilIdle()
+        assertTrue(c.backInside()) // pops one; the web side has not answered when the tab switches
+        switchTo(c, refB, "s-2", 'e')
+        assertEquals(listOf("epubcfi(/6/2!/4/2)"), switchTo(c, ref, "s-3", 'd').history)
+    }
+
+    @Test fun c132_a_closed_tab_forgets_its_history() = runTest(dispatcher) {
+        val c = openBook()
+        reader.events.emit(FromWeb.History(sessionId = "s-1", depth = 1, entries = listOf("epubcfi(/6/2!/4/2)"))); advanceUntilIdle()
+        switchTo(c, refB, "s-2", 'e')
+        c.forgetLinkHistory(ref.key, library.knownBookId(ref))
+        assertNull(switchTo(c, ref, "s-3", 'd').history)
+        reader.events.emit(FromWeb.History(sessionId = "s-3", depth = 1, entries = listOf("epubcfi(/6/2!/4/2)"))); advanceUntilIdle()
+        switchTo(c, refB, "s-4", 'e')
+        c.forgetAllLinkHistories()
+        assertNull(switchTo(c, ref, "s-5", 'd').history)
+    }
+
+    @Test fun c132_tab_history_is_kept_in_original_cfis_through_the_chunk_map() = runTest(dispatcher) {
+        val c = controller(map = markedMap)
+        c.open(ref); advanceUntilIdle(); reader.events.emit(opened()); advanceUntilIdle()
+        reader.events.emit(FromWeb.History(sessionId = "s-1", depth = 1, entries = listOf("v:epubcfi(/6/2!/4/2)"))); advanceUntilIdle()
+        switchTo(c, refB, "s-2", 'e')
+        assertEquals(listOf("v:epubcfi(/6/2!/4/2)"), switchTo(c, ref, "s-3", 'd').history)
+    }
+
     @Test fun a_footnote_popup_hides_the_controls_and_its_close_on_the_web_side_is_followed() = runTest(dispatcher) {
         val c = openBook()
         c.toggleChrome()

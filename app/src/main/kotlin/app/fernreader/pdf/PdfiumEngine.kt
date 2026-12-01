@@ -173,8 +173,14 @@ class PdfiumEngine(
         override suspend fun links(page: Int): List<PdfLink> = call {
             val p = page(page)
             val h = p.getPageHeightPoint().toFloat()
+            val links = p.getPageLinks()
+            // C-132 (5): where on its page each link points (null: unreadable, the page's top as before)
+            val dests = PdfDests.of(p) { i -> if (i in 0 until pageCount) doc.getPageSize(i, 720).height / 10f else null }?.takeIf { it.size == links.size }
             // The binding boxes FPDFLink_GetDest's page even when there is none (-1, a URI link): that is "no page" here.
-            p.getPageLinks().map { l -> PdfLink(toTopLeft(l.bounds, h), l.destPageIdx?.takeIf { it in 0 until pageCount }, l.uri?.takeIf { it.isNotBlank() }) }
+            links.mapIndexed { i, l ->
+                val target = l.destPageIdx?.takeIf { it in 0 until pageCount }
+                PdfLink(toTopLeft(l.bounds, h), target, l.uri?.takeIf { it.isNotBlank() }, dests?.get(i)?.takeIf { it.page == target })
+            }
         }
 
         override suspend fun releasePages() = call {
