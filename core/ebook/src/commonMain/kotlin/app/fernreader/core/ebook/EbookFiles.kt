@@ -92,13 +92,21 @@ object EbookFiles {
         }
         EbookSniff.ZIP -> {
             val zip = try { ZipReader.open(src) } catch (e: app.fernreader.core.epub.zip.ZipFormatException) { throw EbookException(EbookRejection.DAMAGED, "bad archive: ${e.message}") }
-            val entry = fb2Entry(zip) ?: throw EbookException(EbookRejection.DAMAGED, "no .fb2 in the archive")
-            if (entry.size > MAX_FB2_BYTES) throw EbookException(EbookRejection.DAMAGED, "FB2 too large")
-            val bytes = try { zip.readBytes(entry, MAX_FB2_BYTES) } catch (e: app.fernreader.core.epub.zip.ZipFormatException) { throw EbookException(EbookRejection.DAMAGED, "bad entry: ${e.message}") }
-            OpenedEbook(Fb2Book.open(bytes), zip.centralDirectoryDigest, bytes)
+            openFb2Archive(zip)
         }
         EbookSniff.PALMDOC -> throw EbookException(EbookRejection.DAMAGED, "PalmDOC text")
         EbookSniff.OTHER -> throw EbookException(EbookRejection.DAMAGED, "not a MOBI or FB2 file")
+    }
+
+    /**
+     * The FB2 document of an archive (.fbz, .fb2.zip): its first `.fb2` entry, read whole. Identity digest: the archive's
+     * central directory digest. Throws [EbookException] ([EbookRejection.DAMAGED]) when there is none or it can't be read.
+     */
+    fun openFb2Archive(zip: ZipReader): OpenedEbook {
+        val entry = fb2Entry(zip) ?: throw EbookException(EbookRejection.DAMAGED, "no .fb2 in the archive")
+        if (entry.size > MAX_FB2_BYTES) throw EbookException(EbookRejection.DAMAGED, "FB2 too large")
+        val bytes = try { zip.readBytes(entry, MAX_FB2_BYTES) } catch (e: app.fernreader.core.epub.zip.ZipFormatException) { throw EbookException(EbookRejection.DAMAGED, "bad entry: ${e.message}") }
+        return OpenedEbook(Fb2Book.open(bytes), zip.centralDirectoryDigest, bytes)
     }
 
     /** Whether an archive is an FB2 archive rather than an EPUB: it has a `.fb2` entry and no EPUB package. */

@@ -20,7 +20,7 @@ data class LibraryBook(
     val collectionIds: List<String> = emptyList(),
     /** C-096: a separate copy, or the entry one was split from: they look the same, so the library shows their folder. */
     val split: Boolean = false,
-    /** [BookFormat.EPUB] or [BookFormat.PDF] (C-118). */
+    /** [BookFormat.EPUB], [BookFormat.PDF] (C-118), [BookFormat.MOBI] or [BookFormat.FB2] (C-131). */
     val format: String = BookFormat.EPUB,
 ) {
     /** The folder of the file [path] opens, for a [split] entry; null for other books and for a file with no folder path. */
@@ -55,8 +55,20 @@ data class ScannedBook(
 object BookFormat {
     const val EPUB = "epub"
     const val PDF = "pdf"
+    /** C-131: MOBI 6 and KF8 (.mobi, .azw, .azw3), read by foliate-js's MOBI converter. */
+    const val MOBI = "mobi"
+    /** C-131: FB2, plain or zipped (.fb2, .fb2.zip, .fbz), read by foliate-js's FB2 converter. */
+    const val FB2 = "fb2"
 
-    /** A file the walker picks up: *.epub or *.pdf, in any case. */
-    fun isBookName(name: String): Boolean = name.endsWith(".epub", ignoreCase = true) || isPdfName(name)
+    /**
+     * A file the walker picks up: *.epub or *.pdf, and since C-131 the MOBI family (also the Kindle formats it reports as
+     * unsupported: .kfx, .azw4, Topaz) and FB2, in any case.
+     */
+    fun isBookName(name: String): Boolean = name.endsWith(".epub", ignoreCase = true) || isPdfName(name) || isEbookName(name)
     fun isPdfName(name: String): Boolean = name.endsWith(".pdf", ignoreCase = true)
+    /** C-131: a MOBI-family or FB2 name ([app.fernreader.core.ebook.EbookFiles]). */
+    fun isEbookName(name: String): Boolean = app.fernreader.core.ebook.EbookFiles.isEbookName(name)
+
+    /** C-131: the stored format of an opened MOBI or FB2 book. */
+    fun of(kind: app.fernreader.core.ebook.EbookKind): String = if (kind == app.fernreader.core.ebook.EbookKind.MOBI) MOBI else FB2
 }

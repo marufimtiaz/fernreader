@@ -136,6 +136,33 @@ object BookPagesBuilder {
         return BookPages.of(PageSource.VIRTUAL, null, counter.starts, lengths)
     }
 
+    /**
+     * C-131: the pages of a book that is a list of [count] section documents without a package (MOBI, FB2 through
+     * foliate's converters): pagebreak markers in the text, else virtual pages, as [build] does without page lists.
+     * [markup] gives a section's document (null: none, or unreadable); I/O failures propagate. [onSection] sees every
+     * extraction like [build]'s.
+     */
+    fun buildSections(count: Int, markup: (Int) -> String?, onSection: (Int, ExtractedText?) -> Unit = { _, _ -> }): BookPages {
+        val markers = ArrayList<Pair<String, TextPos>>()
+        val lengths = IntArray(count)
+        val counter = VirtualCounter()
+        for (i in 0 until count) {
+            val m = try { markup(i) } catch (e: IOException) { throw e } catch (e: Exception) { null }
+            if (m == null) { onSection(i, null); counter.section(i, ""); continue }
+            val found = scan(m, emptySet())
+            val cuts = found.markers.map { it.second }.distinct().sorted().toIntArray()
+            val ex = try { TextExtractor.extract(m, cuts) } catch (e: Exception) { null }
+            onSection(i, ex)
+            if (ex == null) { counter.section(i, ""); continue }
+            val at = HashMap<Int, Int>().apply { cuts.forEachIndexed { k, c -> put(c, ex.cutTextOffsets[k]) } }
+            for ((label, pos) in found.markers) markers += label to TextPos(i, at.getValue(pos))
+            lengths[i] = ex.text.length
+            counter.section(i, ex.text)
+        }
+        if (markers.isNotEmpty()) return print(PageSource.MARKERS, markers, lengths)
+        return BookPages.of(PageSource.VIRTUAL, null, counter.starts, lengths)
+    }
+
     /** Sorted into reading order (stable: a list's own order among equal positions). */
     private fun print(source: PageSource, entries: List<Pair<String, TextPos>>, lengths: IntArray): BookPages {
         val sorted = entries.sortedWith(compareBy<Pair<String, TextPos>> { it.second.spineIndex }.thenBy { it.second.offset })

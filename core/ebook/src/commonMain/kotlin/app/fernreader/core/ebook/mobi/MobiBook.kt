@@ -209,6 +209,8 @@ class MobiBook private constructor(private val src: RandomAccessSource, private 
             if (78L + n * 8L > src.size) damaged("record table past end")
             val table = src.readFully(78, n * 8)
             val offsets = LongArray(n) { table.u32(it * 8) }
+            // a cut download: records that start past the end (mobi.js would read them as empty and show a broken book)
+            if (offsets.any { it > src.size }) damaged("records past the end of the file (truncated)")
             val book = MobiBook(src, offsets)
             val first = book.record(0)
             book.headers = Headers.read(first)
