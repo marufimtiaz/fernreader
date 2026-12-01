@@ -16,7 +16,13 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // C-132 (5): the shipped ABIs (see `splits` and `packaging` below) for the link-destination shim
+        externalNativeBuild { ndkBuild { abiFilters("arm64-v8a", "armeabi-v7a", "x86_64") } }
     }
+    // C-132 (5): one small C file (app/src/main/cpp/pdfdest.c) reads a PDF link's destination view, which the PDFium
+    // binding does not expose. Built with ndk-build (in the NDK; no CMake needed), pinned NDK.
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild { ndkBuild { path = file("src/main/cpp/Android.mk") } }
     // Release signing (docs/release-checklist.md): no key lives in this repo. When the four `fernreader.signing.*`
     // properties are set (in ~/.gradle/gradle.properties, or as FERNREADER_SIGNING_* environment variables), release
     // builds are signed with that keystore; otherwise they stay unsigned (F-Droid signs its own builds).
@@ -103,6 +109,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android) // also the coroutines pdfiumandroid uses without declaring them in its POM (ADR 0002 risk 2)
     implementation(libs.pdfiumandroid) // C-118: PDFium behind PdfEngine (app/.../pdf/PdfiumEngine.kt)
+    implementation(libs.pdfiumandroid.core) // C-132 (5): its page and link pointers (PdfDests); same pinned version
     implementation(libs.serialization.json)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

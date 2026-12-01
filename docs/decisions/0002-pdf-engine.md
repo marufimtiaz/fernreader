@@ -295,6 +295,21 @@ As built (v1.3-pdf5):
 - `rects` stops at the page's last char for an end past it (a highlight running on to the next page).
 - Battery: no animation or polling; a still selection or page draws no frames (instrumented check).
 
+## Link destinations (C-132 (5))
+
+The binding reports a link's page but not where on the page it points (the destination's view: XYZ point, FitH top,
+FitR rect, ...). `app/src/main/cpp/pdfdest.c` (library `fernpdfdest`, built with ndk-build from the pinned NDK; no
+CMake) reads it with PDFium's own `FPDFLink_GetDest` / `FPDFAction_GetDest`, `FPDFDest_GetView` and
+`FPDFDest_GetLocationInPage`, looked up with `dlsym` in the `libpdfium.so` the binding ships and has loaded: it links
+against nothing of PDFium and adds ~5 KB per ABI. It gets the page's link handles from the binding's
+`NativePageContract.getPageLinks` (pdfiumandroid-core, declared explicitly at the same pinned version) and the document
+from the binding's `DocumentFile`, whose first member is the `FPDF_DOCUMENT` (2.0.3's natives read it the same way).
+`PdfiumPages.java` reaches the binding's Kotlin-internal page getter. A binding update must re-check both; the
+instrumented `PdfLinkDestinationTest` reads every kind of destination through the real engine. If the shim fails to
+load, links still go to their page's top. Policy (`PdfLinkView`): the destination's point lands 16 dp below the
+screen's top; XYZ keeps the reader's zoom (the file's zoom is relative to the page's real size, not to this reader's
+fit); the Fit kinds go to zoom 1; FitR zooms to its rectangle. F-Droid builds need the NDK (`ndk:` in the metadata).
+
 ## Spike code
 
 `spikes/pdf-spike/` is a standalone Gradle project, throwaway, and not part of the app build:

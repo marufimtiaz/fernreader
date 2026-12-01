@@ -20,9 +20,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
+import app.fernreader.core.pdf.PdfDest
 import app.fernreader.core.pdf.PdfDocument
 import app.fernreader.core.pdf.PdfLayout
 import app.fernreader.core.pdf.PdfLink
+import app.fernreader.core.pdf.PdfLinkView
 import app.fernreader.core.pdf.PdfRect
 import app.fernreader.core.pdf.PdfHitView
 import app.fernreader.core.pdf.PdfLocator
@@ -406,6 +408,21 @@ class PdfPageView(context: Context) : View(context) {
     }
 
     /**
+     * C-132 (5): a followed link's destination ([PdfLinkView]): its point near the top of the screen (Pages mode fitted:
+     * the whole page), the zoom kept unless the destination names a fit or a rectangle.
+     */
+    fun goToDest(dest: PdfDest) {
+        val l = layout ?: run { pendingPosition = PdfLocator.Position(dest.page); return }
+        finishSlide()
+        scroller.forceFinished(true); flinging = false
+        val (v, p) = PdfLinkView.viewport(l, vp, dest, LINK_MARGIN_DP * density)
+        if (mode == PdfMode.PAGES) page = p
+        vp = v
+        dropTiles()
+        invalidate(); schedule(); settle()
+    }
+
+    /**
      * C-118 (5): shows the search hit [rects] (PDF points) on [p]: Pages mode turns to the page (fitted, or at the zoom
      * the reader is at), Scroll mode keeps the zoom; when the hit is not fully on screen there, the view moves so that it
      * is centred (clamped to the content). The outline stays until the next hit or [clearHit].
@@ -489,6 +506,9 @@ class PdfPageView(context: Context) : View(context) {
 
     /** The pages whose links have been read (tests). */
     val linkPages: Set<Int> get() = links.keys.toSet()
+
+    /** Page [p]'s links as read (tests). */
+    fun linksOn(p: Int): List<PdfLink> = links[p].orEmpty()
 
     // ---- layout ----
 
@@ -1037,6 +1057,8 @@ class PdfPageView(context: Context) : View(context) {
         const val HIT_COLOR = 0xFFFF9800.toInt()
         /** A link takes taps this close to its box, no further (page-turn taps beside it stay taps). */
         const val LINK_SLOP_DP = 2f
+        /** C-132 (5): a link's destination lands this far below the screen's top (and right of its left edge, zoomed). */
+        const val LINK_MARGIN_DP = 16f
         /** A sliding page is drawn fitted (a turn resets the zoom); never the view's own [vp] object. */
         private val FIT = Viewport()
     }

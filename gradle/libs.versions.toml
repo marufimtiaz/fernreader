@@ -40,6 +40,9 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "android
 androidx-test-ext = { module = "androidx.test.ext:junit", version.ref = "androidxTestExt" }
 uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
 pdfiumandroid = { module = "io.legere:pdfiumandroid", version.ref = "pdfiumandroid" } # Apache-2.0; bundles PDFium (BSD-3-Clause)
+# C-132 (5): the binding's own native layer (already in the runtime classpath through pdfiumandroid): its page and link
+# pointers, for the link-destination shim (app/src/main/cpp/pdfdest.c)
+pdfiumandroid-core = { module = "io.legere:pdfiumandroid-core", version.ref = "pdfiumandroid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

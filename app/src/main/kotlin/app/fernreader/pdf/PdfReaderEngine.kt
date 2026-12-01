@@ -45,7 +45,8 @@ import kotlinx.coroutines.launch
  *   outlines the hit ([PdfPageView.showHit]); the outline stays until the next hit, `clearSearchHighlight` or the book
  *   closes, as the EPUB reader's does. A hit whose chars have no rects is `hit_not_found`, as for EPUB.
  * - Links (F-042/F-044): a tap on an internal link puts the position on the followed-links history (`history`) and
- *   goes to its page; `back` returns there. An external link goes to the app as `externalLink` (it confirms and opens).
+ *   goes to its destination (C-132 (5): the place on the page the PDF names, [PdfPageView.goToDest]); `back` returns
+ *   there. An external link goes to the app as `externalLink` (it confirms and opens).
  * - Selection and highlights (C-118 (6), part 5, [PdfMarks]): a long press selects the word, handles extend it (across
  *   page breaks in Scroll mode); the settled selection goes out as `selection` with its `pdf:` range as the CFI, its
  *   start page as the section and its copy text (hyphenated words joined), so the controller's menu actions, store and
@@ -267,7 +268,8 @@ class PdfReaderEngine(
         if (target != null && target in 0 until view.pageCount) {
             view.position()?.let { linkHistory += it.toString() }
             sendHistory(sid)
-            view.goToPage(target)
+            // C-132 (5): at the destination's place on the page when the PDF says where; else the page's top
+            link.dest?.let { view.goToDest(it) } ?: view.goToPage(target)
             return
         }
         val uri = link.uri?.trim().orEmpty()
