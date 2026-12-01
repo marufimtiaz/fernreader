@@ -29,6 +29,7 @@ class FakeView extends HTMLElement {
   getCFI = vi.fn((_index: number, range?: Range) => `cfi-hit:${range?.toString()}`)
   addAnnotation = vi.fn(async (_a: { value: string }) => ({}))
   deleteAnnotation = vi.fn(async (_a: { value: string }) => ({}))
+  resolveNavigation = vi.fn((cfi: string) => ({ index: 2, anchor: (d: Document) => `range-in-${d ? 'doc' : 'none'}:${cfi}` }))
   // Like foliate's paginator: a turn takes a while, and a turn asked for meanwhile is ignored (resolves at once).
   page = 0
   locked = false
@@ -368,15 +369,24 @@ describe('goToText (F-050)', () => {
   const relocates = () => sent.filter(m => m.type === 'relocate').map(m => (m as { cfi: string }).cfi)
   const goToText = (needle: string, offset = 10) => send({ v: 1, type: 'goToText', sectionIndex: 2, offset, length: needle.length, needle })
   const probe = () => (window as any).__readerTest.searchHighlight()
+  /** Section 2 laid out with an overlayer (as foliate's renderer lists it); its add/remove calls are the outline's. */
+  const overlay = (v: FakeView) => {
+    const o = { add: vi.fn(), remove: vi.fn() }
+    v.renderer.getContents = () => [{ index: 2, doc: document, overlayer: o }]
+    return o
+  }
+  const outlined = (o: { add: any }) => o.add.mock.calls.map((c: any[]) => [c[0], c[1]])
 
   it('a hit goes to its range with one relocate and gets the temporary highlight', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]; sent = []
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     expect(v.getCFI.mock.calls[0][0]).toBe(2)
     expect(v.goTo).toHaveBeenCalledWith('cfi-hit:Borodinó')
     expect(relocates()).toEqual(['cfi-hit:Borodinó'])
-    expect(v.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-hit:Borodinó' })
+    expect(outlined(o)).toEqual([['foliate-search:cfi-hit:Borodinó', 'range-in-doc:cfi-hit:Borodinó']])
+    expect(v.addAnnotation).not.toHaveBeenCalled() // not an annotation: those are keyed by their CFI (C-132 (2))
     expect(probe()).toBe('cfi-hit:Borodinó')
     expect(sent.some(m => m.type === 'error')).toBe(false)
   })
@@ -384,10 +394,11 @@ describe('goToText (F-050)', () => {
   it('an unresolvable needle goes to the section start and reports hit_not_found', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]; sent = []
+    const o = overlay(v)
     goToText('zygote'); await settle()
     expect(v.renderer.goTo).toHaveBeenCalledWith({ index: 2, anchor: 0 })
     expect(v.goTo).not.toHaveBeenCalled()
-    expect(v.addAnnotation).not.toHaveBeenCalled()
+    expect(o.add).not.toHaveBeenCalled()
     expect(types()).toEqual(['relocate', 'error', 'painted'])
     expect(sent[1]).toMatchObject({ sessionId: 's1', kind: 'hit_not_found' })
     expect(probe()).toBeNull()
@@ -397,9 +408,10 @@ describe('goToText (F-050)', () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]; sent = []
     v.goTo.mockRejectedValueOnce(new Error('boom'))
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     expect(v.renderer.goTo).toHaveBeenCalledWith({ index: 2, anchor: 0 })
-    expect(v.addAnnotation).not.toHaveBeenCalled()
+    expect(o.add).not.toHaveBeenCalled()
     expect(probe()).toBeNull()
     expect(sent.some(m => m.type === 'error' && (m as any).kind === 'hit_not_found')).toBe(true)
   })
@@ -414,50 +426,70 @@ describe('goToText (F-050)', () => {
   it('only one search highlight: a new hit and clearSearchHighlight remove the previous one', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     goToText('battle', 0); await settle()
-    expect(v.deleteAnnotation).toHaveBeenCalledWith({ value: 'cfi-hit:Borodinó' })
+    expect(o.remove).toHaveBeenCalledWith('foliate-search:cfi-hit:Borodinó')
     expect(probe()).toBe('cfi-hit:Battle')
     send({ v: 1, type: 'clearSearchHighlight' }); await settle()
-    expect(v.deleteAnnotation).toHaveBeenLastCalledWith({ value: 'cfi-hit:Battle' })
+    expect(o.remove).toHaveBeenLastCalledWith('foliate-search:cfi-hit:Battle')
     expect(probe()).toBeNull()
+    expect(v.deleteAnnotation).not.toHaveBeenCalled()
   })
 
-  it('a user highlight on exactly the hit range is drawn again when the search highlight is cleared (F-061)', async () => {
+  it('a user highlight on exactly the hit range is drawn as a highlight while the outline shows, both kept (C-132 (2), F-061)', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     send({ v: 1, type: 'addAnnotation', sessionId: 's1', id: 'h1', cfi: 'cfi-hit:Borodinó', color: 'green', style: 'highlight' }); await settle()
-    v.addAnnotation.mockClear()
+    expect(v.addAnnotation).toHaveBeenCalledWith(expect.objectContaining({ value: 'cfi-hit:Borodinó' }))
+    // foliate asks how to draw the annotation: as the user's highlight, even though it is the hit's CFI
+    const draw = vi.fn()
+    v.dispatchEvent(new CustomEvent('draw-annotation', { detail: { draw, annotation: { value: 'cfi-hit:Borodinó' } } }))
+    const { Overlayer } = await import('../vendor/foliate-js/overlayer.js')
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(draw.mock.calls[0][1]).not.toMatchObject({ width: 2, radius: 3 }) // a fill, not the outline
+    expect(draw.mock.calls[0][0]).not.toBe(Overlayer.outline)
+    await settle()
+    // the outline, under its own key, is drawn again on top of it
+    expect(outlined(o).at(-1)).toEqual(['foliate-search:cfi-hit:Borodinó', 'range-in-doc:cfi-hit:Borodinó'])
+    // clearing the search takes only the outline: the highlight is not deleted
     send({ v: 1, type: 'clearSearchHighlight' }); await settle()
-    expect(v.deleteAnnotation).toHaveBeenLastCalledWith({ value: 'cfi-hit:Borodinó' })
-    expect(v.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-hit:Borodinó' })
+    expect(o.remove).toHaveBeenLastCalledWith('foliate-search:cfi-hit:Borodinó')
+    expect(v.deleteAnnotation).not.toHaveBeenCalled()
     expect(probe()).toBeNull()
   })
 
   it('draws the highlight again when its section gets an overlayer again, and only then', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
-    v.addAnnotation.mockClear()
-    v.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: 1 } }))
-    expect(v.addAnnotation).not.toHaveBeenCalled()
-    v.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: 2 } }))
-    expect(v.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-hit:Borodinó' })
+    o.add.mockClear()
+    v.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: 1 } })); await settle()
+    expect(o.add).not.toHaveBeenCalled()
+    v.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: 2 } })); await settle()
+    expect(outlined(o)).toEqual([['foliate-search:cfi-hit:Borodinó', 'range-in-doc:cfi-hit:Borodinó']])
   })
 
-  it('draws only the search annotation, in the search colour', async () => {
+  it('draws the search outline in the search colour, and no annotation for unknown values', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     const draw = vi.fn()
     v.dispatchEvent(new CustomEvent('draw-annotation', { detail: { draw, annotation: { value: 'other' } } }))
-    expect(draw).not.toHaveBeenCalled()
     v.dispatchEvent(new CustomEvent('draw-annotation', { detail: { draw, annotation: { value: 'cfi-hit:Borodinó' } } }))
-    expect(draw).toHaveBeenCalledTimes(1)
+    expect(draw).not.toHaveBeenCalled() // the hit is not an annotation
     const { Overlayer } = await import('../vendor/foliate-js/overlayer.js')
     // An outline, so a hit never looks like a user highlight (the user's orange is a fill), on every theme.
-    expect(draw.mock.calls[0]).toEqual([Overlayer.outline, { color: '#ff9800', width: 2, radius: 3 }])
+    const [, , fn, opts] = o.add.mock.calls[0]
+    expect(opts).toEqual({ color: '#ff9800', width: 2, radius: 3 })
+    const outline = Overlayer.outline([] as unknown as DOMRectList, opts), el = fn([], opts) as Element
+    expect(el.getAttribute('data-er-id')).toBe('er-search') // found by __readerTest.annotation('er-search')
+    el.removeAttribute('data-er-id')
+    expect(el.outerHTML).toBe(outline.outerHTML)
   })
 
   it('a hit whose CFI does not resolve is treated as not found', async () => {
@@ -475,9 +507,10 @@ describe('goToText (F-050)', () => {
   it('close removes the highlight', async () => {
     open('s1', null); await settle()
     const v = FakeView.all[0]
+    const o = overlay(v)
     goToText('borodino', 11); await settle()
     send({ v: 1, type: 'close' })
-    expect(v.deleteAnnotation).toHaveBeenCalledWith({ value: 'cfi-hit:Borodinó' })
+    expect(o.remove).toHaveBeenCalledWith('foliate-search:cfi-hit:Borodinó')
   })
 })
 
