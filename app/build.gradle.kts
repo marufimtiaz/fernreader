@@ -128,7 +128,8 @@ val checkFdroidClean by tasks.registering {
 }
 tasks.named("check") { dependsOn(checkFdroidClean) }
 
-tasks.matching { it.name.endsWith("AndroidTestAssets") }.configureEach { dependsOn(":core:ebook:generateTestEbooks") }
+// every androidTest task that reads the assets (merge, lint model, lint analysis)
+tasks.matching { it.name.contains("AndroidTest") }.configureEach { dependsOn(":core:ebook:generateTestEbooks") }
 
 // C-131: the generated MOBI/FB2 test books (tools/gen_ebooks.py) for the opener's unit tests.
 tasks.withType<Test>().configureEach {
