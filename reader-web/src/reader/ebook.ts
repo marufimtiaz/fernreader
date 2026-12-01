@@ -9,6 +9,7 @@
  */
 import { MOBI } from '../../vendor/foliate-js/mobi.js'
 import { makeFB2 } from '../../vendor/foliate-js/fb2.js'
+import * as CFI from '../../vendor/foliate-js/epubcfi.js'
 
 /** Version of the converted documents; must equal `app.fernreader.core.ebook.CONVERTER_VERSION`. */
 export const CONVERTER_VERSION = 1
@@ -69,6 +70,21 @@ export function fb2BinaryOf(source: string, src: string): string | null {
   return null
 }
 
+/**
+ * The converters' books have no `resolveCFI` (foliate's EPUB has one): their CFIs are foliate's "fake" ones, the first
+ * step naming the section (`/6/<(index + 1) * 2>`), as `view.getCFI` writes them. This is view.js's own fallback
+ * (`View.resolveCFI`), put on the book so the app's code (saved positions, highlights, bookmarks) resolves them too.
+ */
+export function addResolveCFI(book: any): void {
+  if (typeof book.resolveCFI === 'function') return
+  book.resolveCFI = (cfi: string) => {
+    const parts = (CFI as any).parse(cfi)
+    const index = (CFI as any).fake.toIndex((parts.parent ?? parts).shift())
+    const anchor = (doc: Document) => (CFI as any).toRange(doc, parts)
+    return { index, anchor }
+  }
+}
+
 export type OpenedEbook = { book: any; hrefOf: (url: string) => string | undefined }
 
 /** Fetches the book file and converts it; throws when the converter cannot read it. */
@@ -78,9 +94,11 @@ export async function openEbook(base: string, format: EbookFormat, fetchFn: type
   const blob = await res.blob()
   if (format === 'mobi') {
     const book = await new MOBI({ unzlib }).open(blob)
+    addResolveCFI(book)
     const hrefOf = trackMobiResources(book)
     return { book, hrefOf }
   }
   const [book, source] = await Promise.all([makeFB2(blob), blob.text()])
+  addResolveCFI(book)
   return { book, hrefOf: (url: string) => fb2BinaryOf(source, url) ?? undefined }
 }

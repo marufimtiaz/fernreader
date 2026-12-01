@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { MOBI } from '../vendor/foliate-js/mobi.js'
 import { makeFB2 } from '../vendor/foliate-js/fb2.js'
-import { CONVERTER_VERSION, fb2BinaryOf, kindleEmbedIndex, openEbook, trackMobiResources, unzlib } from '../src/reader/ebook'
+import { CONVERTER_VERSION, addResolveCFI, fb2BinaryOf, kindleEmbedIndex, openEbook, trackMobiResources, unzlib } from '../src/reader/ebook'
 import { textNodes } from '../src/reader/textpos'
 import { flattenToc } from '../src/reader/toc'
 
@@ -73,6 +73,11 @@ describe('converters on generated books', () => {
     expect(book.sections.length).toBe(12)
     expect(book.metadata.title).toBe('The Generated Atlas')
     expect(text(await book.sections[2].createDocument())).toContain('MARKERWORDKF')
+    // contents from the NCX index: the panel resolves each entry to its section at once
+    expect(book.toc.length).toBe(12)
+    const toc = flattenToc(book, () => true)
+    expect(toc[2]).toMatchObject({ label: 'Chapter 3', missing: false })
+    expect(book.splitTOCHref(book.toc[2].href)[0]).toBe(2)
     expect((await book.getCover()).size).toBeGreaterThan(100)
   })
 
@@ -173,5 +178,30 @@ describe('resources for the image viewer (C-120)', () => {
     const { book, hrefOf } = await openEbook('/book/s1', 'fb2', fetchFn)
     expect(book.metadata.language).toBe('ru')
     expect(hrefOf('blob:none')).toBeUndefined()
+  })
+})
+
+describe('saved positions and highlights resolve (foliate fake CFIs)', () => {
+  it('resolveCFI gives the section and the range in its document', async () => {
+    const CFI: any = await import('../vendor/foliate-js/epubcfi.js')
+    for (const [name, index] of [['generated-mobi6.mobi', 18], ['generated-kf8.azw3', 2], ['generated-fb2.fb2', 18]] as const) {
+      const book: any = name.endsWith('.fb2') ? await openFb2(name) : await openMobi(name)
+      expect(book.resolveCFI).toBeUndefined()
+      addResolveCFI(book)
+      const doc: Document = await book.sections[index].createDocument()
+      const p = doc.body.querySelectorAll('p')[1]!
+      const t0 = p.firstChild as Text
+      const r = doc.createRange(); r.setStart(t0, 4); r.setEnd(t0, 20)
+      const cfi = CFI.joinIndir(CFI.fake.fromIndex(index), CFI.fromRange(r)) // as view.getCFI writes it
+      const t = book.resolveCFI(cfi)
+      expect(t.index).toBe(index)
+      expect(t.anchor(doc).toString()).toBe(t0.data.slice(4, 20))
+    }
+  })
+
+  it('openEbook gives the book its resolveCFI', async () => {
+    const fetchFn = (async () => new Response(bytes('generated-mobi6-small.mobi'))) as unknown as typeof fetch
+    const { book } = await openEbook('/book/s2', 'mobi', fetchFn)
+    expect(book.resolveCFI('epubcfi(/6/4!/4)').index).toBe(1)
   })
 })

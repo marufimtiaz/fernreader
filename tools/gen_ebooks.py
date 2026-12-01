@@ -183,6 +183,8 @@ def record0(*, text_length, text_records, compression, encryption, version, titl
         struct.pack_into(">I", r, 248, kf8["frag"])
         struct.pack_into(">I", r, 252, kf8["skel"])
         struct.pack_into(">I", r, 260, 0xffffffff)
+        if "ncx" in kf8:
+            struct.pack_into(">I", r, 244, kf8["ncx"])  # MOBI header INDX: the contents (NCX) index
     ex = exth(exth_recs)
     title_bytes = title.encode("utf-8")
     struct.pack_into(">II", r, 84, len(r) + len(ex), len(title_bytes))
@@ -307,17 +309,27 @@ def kf8(title, author, chapters, token, token_chapter, seed, cover=True, encrypt
     recs = text_records(text, True)
     skel_recs = indx(skel_entries, [(1, 1, 0x03), (6, 2, 0x0c)])
     frag_recs = indx(frag_entries, [(2, 1, 0x01), (4, 1, 0x02), (6, 2, 0x04)], cncx=["P-//*[@aid='0']"])
+    # contents (NCX): one top-level entry per chapter, labelled from CNCX, pointing at its fragment (fid, offset 0)
+    labels = [f"Chapter {c}" for c in range(1, chapters + 1)]
+    label_at, at = [], 0
+    for lb in labels:
+        label_at.append(at)
+        at += len(varlen(len(lb.encode()))) + len(lb.encode())
+    ncx_entries = [(f"{c - 1:03d}", 0x1f, [skel_entries[c - 1][2][1], skel_entries[c - 1][2][2] + frag_entries[c - 1][2][3], label_at[c - 1], 0, c - 1, 0])
+                   for c in range(1, chapters + 1)]
+    ncx_recs = indx(ncx_entries, [(1, 1, 0x01), (2, 1, 0x02), (3, 1, 0x04), (4, 1, 0x08), (6, 2, 0x10)], cncx=labels)
     resources = [png(300, 450, (130, 40, 100)), png(400, 300, (40, 120, 140))] if cover else []
     base = 1 + len(recs)
     skel_at = base
     frag_at = base + len(skel_recs)
-    first_res = frag_at + len(frag_recs)
+    ncx_at = frag_at + len(frag_recs)
+    first_res = ncx_at + len(ncx_recs)
     ex = [(100, author.encode()), (503, title.encode()), (524, b"en")]
     if cover:
         ex.append((201, struct.pack(">I", 0)))
     r0 = record0(text_length=len(text), text_records=len(recs), compression=2, encryption=encryption, version=8,
-                 title=title, uid=seed, first_resource=first_res, exth_recs=ex, kf8={"skel": skel_at, "frag": frag_at})
-    return pdb(title.encode()[:31], [r0] + recs + skel_recs + frag_recs + resources + [b"\xe9\x8e\r\n"])
+                 title=title, uid=seed, first_resource=first_res, exth_recs=ex, kf8={"skel": skel_at, "frag": frag_at, "ncx": ncx_at})
+    return pdb(title.encode()[:31], [r0] + recs + skel_recs + frag_recs + ncx_recs + resources + [b"\xe9\x8e\r\n"])
 
 
 def set_encryption(data, value):
