@@ -2,7 +2,16 @@
 
 Upstream: https://github.com/johnfactotum/foliate-js, commit 78914aef4466eb960965702401634c2cb348e9b1 (2026-05-01), MIT.
 Only first-party modules are vendored (view, epub, epubcfi, paginator, fixed-layout, progress, overlayer, search,
-text-walker, footnotes). Every local change is listed below with the reason and the commit that made it.
+text-walker, footnotes; since C-131 also the MOBI/KF8 and FB2 converters, mobi.js and fb2.js, from the same commit). Every
+local change is listed below with the reason and the commit that made it.
+
+**Converters are locators (C-131).** Highlights and bookmarks of MOBI, AZW3 and FB2 books are CFIs into the documents
+mobi.js and fb2.js create, and their search index holds offsets into those documents' text (core/ebook mirrors the
+conversion for that: `EbookTextAgreementTest` against `bridge/fixtures/ebooks/text.json`). Updating either file, or
+changing a patch to it, is a locator migration: bump `CONVERTER_VERSION` in `reader-web/src/reader/ebook.ts` and
+`core/ebook` (`Ebook.kt`), regenerate the golden file (`UPDATE_EBOOK_GOLDEN=1 npx vitest run test/ebook.test.ts`), fix
+core/ebook until the agreement test passes, and migrate the stored locators of those books. `test/ebook.test.ts` pins both
+files by SHA-256 so an update cannot slip in unnoticed.
 
 | Date | File | Change | Reason |
 |---|---|---|---|
@@ -32,3 +41,4 @@ text-walker, footnotes). Every local change is listed below with the reason and 
 | 2026-11-13 | paginator.js | A view's overlayer element gets `part="filter"`, like its iframe | C-110: Extra dim filters the `filter` part; highlights and search outlines dim with the page under them |
 | 2026-11-13 | paginator.js | `margin-bottom` attribute (CSS length; `--_margin-bottom`, foliate's `margin` unless set): the grid row below the page and the footer's height. `margin` keeps the band above the page and every other use (`pagedLayout.margin`, image limits, scrolled section padding) | C-112: no page-number line under the page; the text runs down to the app's fixed bottom inset |
 | 2026-11-29 | epub.js | `Loader` remembers which href each blob: URL it made stands for (`#hrefs`, dropped on unref); `EPUB.hrefOf(url)` answers it | C-120: a tapped image's entry in the book, for the app's image viewer (sections show resources from blob: URLs) |
+| 2026-11-30 | mobi.js | KF8: a section's document type (XHTML, or HTML when the section is not valid XHTML) is decided per section, the first time it is parsed (`#typeOf`, `#parseSection`), and used by both `createDocument` and `loadSection`; upstream switched the whole book to HTML after the first invalid section, so a section's DOM (and the CFIs in it) depended on which sections were loaded before it | C-131 (2): converted documents must be deterministic |

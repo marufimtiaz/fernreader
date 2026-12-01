@@ -65,7 +65,7 @@ object Copy {
     fun deleteFailed(n: Int, failed: Int) =
         "Deleted ${books(n)}. ${if (failed == 1) "1 file" else "$failed files"} couldn't be deleted, so ${if (failed == 1) "its book is" else "their books are"} hidden instead."
     const val openBook = "Open book"
-    const val libraryEmpty = "No books found on this device yet. Rescan after adding EPUB or PDF files, or open one directly."
+    const val libraryEmpty = "No books found on this device yet. Rescan after adding EPUB, PDF, MOBI, AZW3 or FB2 files, or open one directly."
     const val looking = "Looking for books…"
     const val searchHint = "Search title or author"
     /** C-077 top bar: content descriptions and tooltips of its icons. */
@@ -85,6 +85,8 @@ object Copy {
     fun formatName(f: app.fernreader.library.FormatFilter) = when (f) {
         app.fernreader.library.FormatFilter.EPUB -> "EPUB"
         app.fernreader.library.FormatFilter.PDF -> "PDF"
+        app.fernreader.library.FormatFilter.MOBI -> "MOBI/AZW3"
+        app.fernreader.library.FormatFilter.FB2 -> "FB2"
     }
     fun progressName(p: app.fernreader.library.ProgressFilter) = when (p) {
         app.fernreader.library.ProgressFilter.NOT_STARTED -> "Not started"
@@ -116,12 +118,17 @@ object Copy {
         "NOTHING_READABLE" -> "Nothing readable inside"
         "PDF_PASSWORD" -> "Password-protected PDFs can't be opened yet"
         "PDF_DAMAGED" -> "Damaged or not a PDF file"
+        "DRM_PROTECTED" -> "Protected by DRM"
+        "KFX" -> "Kindle KFX books aren't supported"
+        "TOPAZ" -> "Kindle Topaz books aren't supported"
+        "PRINT_REPLICA" -> "Kindle print replica (AZW4) books aren't supported"
+        "EBOOK_DAMAGED" -> "Damaged or incomplete MOBI or FB2 file"
         else -> "Can't be opened"
     }
     /** Shared-storage folders without the device prefix ("/storage/emulated/0/Download" → "Download"). */
     fun displayFolder(folder: String) = folder.replace(Regex("^/storage/emulated/\\d+/?"), "").ifEmpty { "/" }
     const val onboardingTitle = "Find your books"
-    const val onboardingBody = "To list the EPUB and PDF books on this device automatically, the app needs permission to read all files. Books are only read, never uploaded or changed."
+    const val onboardingBody = "To list the books on this device (EPUB, PDF, MOBI, AZW3 and FB2) automatically, the app needs permission to read all files. Books are only read, never uploaded or changed."
     const val onboardingGrant = "Allow access"
     const val onboardingPicker = "Open a single book"
     const val onboardingLeave = "Leave"
@@ -450,6 +457,10 @@ object Copy {
         OpenFailure.NOT_A_ZIP -> "This file isn't an EPUB book."
         OpenFailure.DAMAGED -> "This book file is damaged and can't be opened."
         OpenFailure.PDF_PASSWORD -> "This PDF is password-protected. Protected PDFs can't be opened yet."
+        OpenFailure.DRM -> "This book is protected by DRM and can't be opened."
+        OpenFailure.KFX -> "This is a Kindle KFX book. KFX books can't be opened."
+        OpenFailure.TOPAZ -> "This is a Kindle Topaz book. Topaz books can't be opened."
+        OpenFailure.PRINT_REPLICA -> "This is a Kindle print replica (AZW4) book. Print replica books can't be opened."
     }
     // --- C-083 book pages ---
     const val pageNumbersBookPages = "Book pages"

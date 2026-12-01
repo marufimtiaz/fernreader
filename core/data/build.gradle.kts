@@ -22,6 +22,7 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":core:epub"))
             implementation(project(":core:pdf")) // C-118: PdfMetadataReader, PdfIdentity, PdfLocatorOrder
+            api(project(":core:ebook")) // C-131: MOBI and FB2 files (EbookFiles), BookFormat.of(EbookKind)
             api(libs.room.runtime)
             implementation(libs.sqlite.bundled)
             implementation(libs.coroutines.core)
@@ -45,7 +46,8 @@ room { schemaDirectory("$projectDir/schemas") }
 
 // Scanner tests build folder trees from the generated corpus (see core/epub generateTestCorpus).
 tasks.withType<Test>().configureEach {
-    dependsOn(":core:epub:generateTestCorpus")
+    dependsOn(":core:epub:generateTestCorpus", ":core:ebook:generateTestEbooks")
+    systemProperty("ebooks.dir", project(":core:ebook").layout.buildDirectory.dir("test-ebooks").get().asFile.absolutePath)
     systemProperty("corpus.dir", project(":core:epub").layout.buildDirectory.dir("test-corpus").get().asFile.absolutePath)
     systemProperty("fullcorpus.dir", rootProject.layout.projectDirectory.dir("corpus").asFile.absolutePath)
 }

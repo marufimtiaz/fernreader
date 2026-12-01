@@ -79,6 +79,8 @@ android {
     testOptions { animationsDisabled = true }
     // R-009: the instrumented old-backup restore reads the frozen v1 fixtures of core:data (never copied, never edited).
     sourceSets.getByName("androidTest").assets.directories += "../core/data/src/jvmTest/resources/backup"
+    // C-131: the generated MOBI/KF8/FB2 books and refused/broken files (tools/gen_ebooks.py, deterministic) as test assets.
+    sourceSets.getByName("androidTest").assets.directories += "../core/ebook/build/test-ebooks"
     // C-118: the generated test PDFs (TestPdfs) shared with core:pdf and core:data tests.
     sourceSets.getByName("androidTest").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
     sourceSets.getByName("test").kotlin.directories += "../core/pdf/src/testFixtures/kotlin"
@@ -92,6 +94,7 @@ dependencies {
     implementation(project(":core:epub"))
     implementation(project(":core:data"))
     implementation(project(":core:search"))
+    implementation(project(":core:ebook")) // C-131: MOBI and FB2 sessions, covers
     implementation(project(":core:pdf"))
     implementation(project(":ui"))
     implementation(libs.coil.compose) // the app configures the image loader for covers (memory, P-060)
@@ -124,6 +127,15 @@ val checkFdroidClean by tasks.registering {
     }
 }
 tasks.named("check") { dependsOn(checkFdroidClean) }
+
+// every androidTest task that reads the assets (merge, lint model, lint analysis)
+tasks.matching { it.name.contains("AndroidTest") }.configureEach { dependsOn(":core:ebook:generateTestEbooks") }
+
+// C-131: the generated MOBI/FB2 test books (tools/gen_ebooks.py) for the opener's unit tests.
+tasks.withType<Test>().configureEach {
+    dependsOn(":core:ebook:generateTestEbooks")
+    systemProperty("ebooks.dir", project(":core:ebook").layout.buildDirectory.dir("test-ebooks").get().asFile.absolutePath)
+}
 
 val readerWebDir = rootProject.layout.projectDirectory.dir("reader-web")
 

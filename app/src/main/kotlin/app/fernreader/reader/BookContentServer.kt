@@ -23,11 +23,17 @@ class Served(val status: Int, val reason: String, val mime: String, val body: ()
  */
 class BookContentServer {
     private val sessions = ConcurrentHashMap<String, BookSession>()
+    /** C-131: MOBI and FB2 sessions ([EbookSession.serve]). */
+    private val ebooks = ConcurrentHashMap<String, EbookSession>()
     private val closed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun register(s: BookSession) { sessions[s.id] = s }
 
     fun unregister(id: String): BookSession? = sessions.remove(id)?.also { closed += id }
+
+    fun register(s: EbookSession) { ebooks[s.id] = s }
+
+    fun unregisterEbook(id: String): EbookSession? = ebooks.remove(id)?.also { closed += id }
 
     /** [path] = "<sessionId>/<entry path>", already URL-decoded by WebViewAssetLoader. */
     fun serve(path: String): Served {
@@ -36,6 +42,7 @@ class BookContentServer {
         val sid = path.substring(0, slash)
         val name = path.substring(slash + 1)
         if (name.replace('\\', '/').split('/').any { it == "." || it == ".." }) return empty(403, "Forbidden")
+        ebooks[sid]?.let { e -> return try { e.serve(name) ?: empty(404, "Not Found") } catch (x: Exception) { empty(500, "Internal Server Error") } }
         val s = sessions[sid] ?: return if (sid in closed) empty(410, "Gone") else empty(404, "Not Found")
         if (name == "entries.json") {
             val json = try { Json.encodeToString(entries(s)) } catch (e: Exception) { return empty(500, "Internal Server Error") }

@@ -4,8 +4,8 @@ import app.fernreader.core.data.BookActivity
 import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.LibraryBook
 
-/** C-121 "Format" choices. */
-enum class FormatFilter(val format: String) { EPUB(BookFormat.EPUB), PDF(BookFormat.PDF) }
+/** C-121 "Format" choices; C-131 adds MOBI/AZW3 (MOBI 6 and KF8) and FB2 (plain or zipped). */
+enum class FormatFilter(val format: String) { EPUB(BookFormat.EPUB), PDF(BookFormat.PDF), MOBI(BookFormat.MOBI), FB2(BookFormat.FB2) }
 
 /** C-121 "Reading progress" choices, and a book's reading state. */
 enum class ProgressFilter {

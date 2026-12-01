@@ -4,6 +4,7 @@ import { Overlayer } from '../../vendor/foliate-js/overlayer.js'
 import type { Bridge } from '../bridge/bridge'
 import type { TocItem } from '../bridge/protocol'
 import { makeLoader, packageProblem } from './loader'
+import type { EbookFormat } from './ebook'
 
 import { flattenToc } from './toc'
 import { resolveSaved } from './position'
@@ -455,7 +456,7 @@ export class Reader {
             previousChapterUntitled: m.texts.previousChapterUntitled ?? DEFAULT_CHAPTER_TEXTS.previousChapterUntitled,
           }
           this.continued = new Set(m.continued ?? [])
-          void this.open(m.sessionId, m.position, m.texts.missingPart); break
+          void this.open(m.sessionId, m.position, m.texts.missingPart, m.format ?? 'epub'); break
         case 'setSettings': this.setSettings(m.settings); break
         case 'goToFraction': this.enqueue({ kind: 'fraction', fraction: m.fraction, id: m.id }); break
         case 'close': this.close(); break
@@ -479,7 +480,7 @@ export class Reader {
     })
   }
 
-  private async open(sessionId: string, position: string | null, missingPart: string) {
+  private async open(sessionId: string, position: string | null, missingPart: string, format: 'epub' | EbookFormat = 'epub') {
     this.close()
     this.sessionId = sessionId
     this.bookmarks = []
@@ -500,20 +501,33 @@ export class Reader {
       if (warm?.sessionId === sessionId) {
         this.book = warm.book; this.has = warm.has
       } else {
-        const loader = await makeLoader(`/book/${encodeURIComponent(sessionId)}`, missingPart)
+        const base = `/book/${encodeURIComponent(sessionId)}`
         let book: any
-        try {
-          book = await new EPUB(loader as any).init()
-        } catch (e) {
-          const problem = await packageProblem(loader).catch(() => null)
-          if (!problem) throw e
-          if (!stale()) this.bridge.send({ v: 1, type: 'error', sessionId, kind: problem, message: PROBLEM_TEXT[problem] })
-          return
+        let has: (name: string) => boolean
+        if (format !== 'epub') {
+          // C-131: MOBI and FB2 through foliate's converters; no zip entries, so every contents target is present
+          // loaded on first use: EPUB opens never parse the converters (fb2.js also has import-time side effects)
+          const { openEbook } = await import('./ebook')
+          const opened = await openEbook(base, format)
+          book = opened.book
+          book.hrefOf = opened.hrefOf // C-120: a picture's resource for the image viewer, as EPUB.hrefOf
+          has = () => true
+        } else {
+          const loader = await makeLoader(base, missingPart)
+          try {
+            book = await new EPUB(loader as any).init()
+          } catch (e) {
+            const problem = await packageProblem(loader).catch(() => null)
+            if (!problem) throw e
+            if (!stale()) this.bridge.send({ v: 1, type: 'error', sessionId, kind: problem, message: PROBLEM_TEXT[problem] })
+            return
+          }
+          has = loader.has
         }
         shareSections((book.sections ?? []).filter(Boolean) as any[]) // the paginator and the page counter share each section's resources
-        if (stale()) return
+        if (stale()) { book.destroy?.(); return }
         this.book = book
-        this.has = loader.has
+        this.has = has
       }
       if (stale()) return
       const book = this.book
@@ -1029,7 +1043,8 @@ export class Reader {
     if (this.view !== view || this.sessionId !== sessionId || !href) return
     const book = this.book
     let target: { index: number; anchor?: (d: Document) => Element | Range | number | null } | null = null
-    try { target = book?.resolveHref?.(href) ?? null } catch (e) { console.warn('link did not resolve', href, e) }
+    // C-131: KF8 resolves its links asynchronously (MOBI 6 and EPUB at once)
+    try { target = (await book?.resolveHref?.(href)) ?? null } catch (e) { console.warn('link did not resolve', href, e) }
     if (!target || !(target.index >= 0)) { console.warn('link target is not in the book', href); return }
     const ref = a ? noteRef(a) : 'no'
     try {

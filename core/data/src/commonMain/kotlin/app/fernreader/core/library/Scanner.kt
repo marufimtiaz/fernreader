@@ -5,6 +5,10 @@ import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.HybridClock
 import app.fernreader.core.data.ScanFailureEntity
 import app.fernreader.core.data.ScannedBook
+import app.fernreader.core.ebook.EbookException
+import app.fernreader.core.ebook.EbookFiles
+import app.fernreader.core.ebook.EbookRejection
+import app.fernreader.core.ebook.ebookTitle
 import app.fernreader.core.epub.meta.BookIdentity
 import app.fernreader.core.epub.meta.MetadataReader
 import app.fernreader.core.epub.openFileSource
@@ -41,6 +45,10 @@ import kotlin.time.TimeSource
  * C-118: a `*.pdf` goes to [pdf] for its metadata (title and author, else the file name) and gets its identity from
  * [PdfIdentity]; a password-protected or damaged PDF is a scan failure with its own reason. Without [pdf] (a build or
  * test with no PDF engine) PDFs are skipped as if they were not there.
+ *
+ * C-131: a MOBI-family or FB2 name goes to [EbookFiles] (core:ebook): title, author and language from the file's own
+ * metadata, else the file name; a DRM-protected, KFX, Topaz or print-replica file, or one that cannot be read, is a scan
+ * failure with its own reason and is not added.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class Scanner(
@@ -79,7 +87,7 @@ class Scanner(
                 if (fail != null && fail.size == f.size && fail.mtimeMs == f.mtimeMs) {
                     failed.incrementAndFetch(); seenLock.withLock { unchangedFailures += f.path }; return
                 }
-                when (val r = if (isPdf) loadPdf(f, pdf!!) else load(f)) {
+                when (val r = if (isPdf) loadPdf(f, pdf!!) else if (BookFormat.isEbookName(f.path)) loadEbook(f) else load(f)) {
                     is Loaded.Book -> if (dao.needsCopyMatch(r.book)) seenLock.withLock { copies += r.book } else {
                         val id = dao.recordScanned(r.book, scanId, clock.now())
                         added.incrementAndFetch()
@@ -160,6 +168,36 @@ class Scanner(
         }
     }
 
+    /** C-131: a MOBI or FB2 file, through the converter mirror in core:ebook. */
+    private fun loadEbook(f: FoundFile): Loaded {
+        val src = try { open(f.path) } catch (e: Exception) { return Loaded.Unreadable }
+        return try {
+            src.use {
+                val o = EbookFiles.open(it)
+                val m = o.book.metadata
+                val title = ebookTitle(m, f.path)
+                Loaded.Book(
+                    ScannedBook(
+                        identityKey = o.identityKey, title = title, sortTitle = MetadataReader.sortKey(title), authors = m.authors.joinToString("\n"),
+                        sortAuthor = m.authors.firstOrNull()?.lowercase() ?: "", language = m.language,
+                        titleDirection = if (MetadataReader.isRtl(title)) "rtl" else "auto",
+                        path = f.path, folder = f.folder, size = f.size, mtimeMs = f.mtimeMs, format = BookFormat.of(o.kind),
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: EbookException) {
+            Loaded.Failure(e.rejection.failReason())
+        } catch (e: Exception) { // an I/O failure while reading: retry next scan
+            Loaded.Unreadable
+        } catch (e: OutOfMemoryError) {
+            Loaded.Failure(FailReason.EBOOK_DAMAGED)
+        } catch (e: StackOverflowError) {
+            Loaded.Failure(FailReason.EBOOK_DAMAGED)
+        }
+    }
+
     private fun load(f: FoundFile): Loaded {
         val src = try { open(f.path) } catch (e: Exception) { return Loaded.Unreadable }
         return try {
@@ -193,4 +231,13 @@ class Scanner(
             Loaded.Failure(FailReason.BROKEN_PACKAGE)
         }
     }
+}
+
+/** C-131: the scan failure a refused MOBI or FB2 file is listed with. */
+fun EbookRejection.failReason(): FailReason = when (this) {
+    EbookRejection.DRM -> FailReason.DRM_PROTECTED
+    EbookRejection.KFX -> FailReason.KFX
+    EbookRejection.TOPAZ -> FailReason.TOPAZ
+    EbookRejection.PRINT_REPLICA -> FailReason.PRINT_REPLICA
+    EbookRejection.DAMAGED -> FailReason.EBOOK_DAMAGED
 }

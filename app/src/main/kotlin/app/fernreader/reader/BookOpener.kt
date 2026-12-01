@@ -16,6 +16,14 @@ import app.fernreader.core.search.BookText
 import app.fernreader.core.search.PdfBookText
 import app.fernreader.core.search.ZipBookText
 import app.fernreader.core.data.BookFormat
+import app.fernreader.core.ebook.EbookException
+import app.fernreader.core.ebook.EbookFiles
+import app.fernreader.core.ebook.EbookKind
+import app.fernreader.core.ebook.EbookRejection
+import app.fernreader.core.ebook.EbookSniff
+import app.fernreader.core.ebook.OpenedEbook
+import app.fernreader.core.epub.pages.BookPagesBuilder
+import app.fernreader.core.search.EbookBookText
 import app.fernreader.core.pdf.PdfDocument
 import app.fernreader.core.pdf.PdfIdentity
 import app.fernreader.core.pdf.PdfOpenResult
@@ -43,6 +51,11 @@ import java.io.IOException
  * C-118 (2): a file that starts like a PDF (`%PDF-` in its first KiB, whatever its name or type) is opened by [pdf] for
  * the PDF page view instead ([PdfBook], [pdfBook]): its identity halves are read from the bytes as the scanner reads
  * them, so the book is the library's. A PDF session is not kept warm: reopening one costs a PDFium open (~16 ms).
+ *
+ * C-131: a MOBI-family or FB2 file (by its first bytes; an archive by its `.fb2` entry and no EPUB package) opens as an
+ * [EbookSession]: core:ebook checks it (DRM, KFX, Topaz, print replica and broken files fail with their reason before
+ * the reader sees them) and gives the library identity and the session digest; the WebView converts it itself. Not kept
+ * warm either: a reopen converts again (the converters are fast and the result is the same).
  */
 class BookOpener(
     private val sources: Sources,
@@ -64,6 +77,7 @@ class BookOpener(
     @Volatile private var current: BookSession? = null
     private var warm: BookSession? = null
     @Volatile private var currentPdf: PdfBook? = null
+    @Volatile private var currentEbook: EbookSession? = null
 
     override fun pdfBook(sessionId: String): PdfBook? = currentPdf?.takeIf { it.id == sessionId }
 
@@ -73,6 +87,7 @@ class BookOpener(
             current?.let { retire(it) }
             current = null
             currentPdf?.let { closePdf(it) }
+            currentEbook?.let { closeEbook(it) }
             warm?.let { w ->
                 if (!w.forgotten && w.ref == ref && w.policy == policy && w.stamp == runCatching { sources.stamp(ref) }.getOrNull()) {
                     warm = null
@@ -91,6 +106,13 @@ class BookOpener(
             }
             // C-122: a PDF shows in its own view, so the warm EPUB (the last book the WebView showed) stays warm: switching
             // back to it from the PDF's tab reuses it. It holds its file and parsed index only, and does no work.
+            // C-131: MOBI-family and FB2 files first: a print replica (AZW4) holds a PDF, often within its first KiB
+            val sniff = try { EbookFiles.sniff(opened.source) } catch (e: Exception) { EbookSniff.OTHER }
+            val ebookName = sniff == EbookSniff.OTHER && EbookFiles.isEbookName(runCatching { sources.displayName(ref) }.getOrNull() ?: ref.key)
+            if (sniff in EBOOK_SNIFFS || ebookName) {
+                dropWarm() // the WebView shows it
+                return@withContext openEbook(ref, opened, keepSource = true) { EbookFiles.open(opened.source) }
+            }
             if (pdf != null && looksLikePdf(opened.source)) return@withContext openPdf(ref, opened, pdf)
             dropWarm()
             val (zip, stamp) = try {
@@ -107,6 +129,8 @@ class BookOpener(
                     },
                 )
             }
+            // C-131: a zipped FB2 (.fbz, .fb2.zip); its document is read whole, so the archive is closed after
+            if (EbookFiles.isFb2Archive(zip)) return@withContext openEbook(ref, opened, keepSource = false) { EbookFiles.openFb2Archive(zip) }
             val s = session(ref, zip, opened.size, stamp, policy)
             server.register(s)
             current = s
@@ -177,6 +201,40 @@ class BookOpener(
         }
     }
 
+    /**
+     * Under [lock] (C-131): [read] opens the MOBI or FB2 book; a refused or broken file fails with its reason. A MOBI's
+     * [OpenedSource] stays open with the session (the WebView and the index read it); otherwise it is closed here.
+     */
+    private fun openEbook(ref: SourceRef, opened: OpenedSource, keepSource: Boolean, read: () -> OpenedEbook): OpenResult {
+        fun fail(f: OpenFailure): OpenResult { runCatching { opened.source.close() }; return OpenResult.Failed(f) }
+        val e = try {
+            read()
+        } catch (x: EbookException) {
+            return fail(x.rejection.openFailure())
+        } catch (x: IOException) {
+            logFailure(ref, x, warn); return fail(OpenFailure.NO_ACCESS)
+        } catch (x: Exception) { // anything unexpected from a malformed file is a damaged book, never a crash
+            warn("ebook open failed: ${ref.key}: $x"); return fail(OpenFailure.DAMAGED)
+        } catch (x: OutOfMemoryError) {
+            return fail(OpenFailure.DAMAGED)
+        } catch (x: StackOverflowError) {
+            return fail(OpenFailure.DAMAGED)
+        }
+        val keep = keepSource && e.kind == EbookKind.MOBI
+        if (!keep) runCatching { opened.source.close() }
+        val s = EbookSession(newId(), ref, e, opened.size, if (keep) opened.source else null)
+        server.register(s)
+        currentEbook = s
+        return OpenResult.Ok(s.id, e.sessionDigest, opened.size, format = BookFormat.of(e.kind), identityKey = e.identityKey)
+    }
+
+    /** Under [lock]: an index build still reading it stops and resumes later. */
+    private fun closeEbook(s: EbookSession) {
+        currentEbook = null
+        server.unregisterEbook(s.id)
+        try { s.close() } catch (e: Exception) { warn("closing ${s.ref.key} failed: $e") }
+    }
+
     /** Under [lock]. Renders still queued behind it on the engine thread fail quietly (the view ignores them). */
     private suspend fun closePdf(b: PdfBook) {
         currentPdf = null
@@ -189,11 +247,13 @@ class BookOpener(
             lock.withLock {
                 current?.takeIf { it.id == sessionId }?.let { retire(it); current = null }
                 currentPdf?.takeIf { it.id == sessionId }?.let { closePdf(it) }
+                currentEbook?.takeIf { it.id == sessionId }?.let { closeEbook(it) }
             }
         }
     }
 
     override suspend fun sectionStats(sessionId: String): List<SectionStat>? = withContext(io) {
+        currentEbook?.takeIf { it.id == sessionId }?.let { e -> return@withContext try { ebookStats(e) } catch (x: Exception) { null } catch (x: OutOfMemoryError) { null } }
         val s = lock.withLock { current?.takeIf { it.id == sessionId } } ?: return@withContext null
         try { sectionStats(s) } catch (e: Exception) { null } // closed under us (Back), unreadable, or a lost chunk cache
     }
@@ -201,6 +261,9 @@ class BookOpener(
     override suspend fun bookPages(sessionId: String, withStats: Boolean, fixedLayout: Boolean): BookPagesResult? = withContext(io) {
         // C-118: a PDF's book pages are its pages (C-087's fixed layout); no text pass.
         pdfBook(sessionId)?.let { return@withContext BookPagesResult(app.fernreader.core.epub.pages.BookPages.fixedLayout(it.document.pageCount)) }
+        currentEbook?.takeIf { it.id == sessionId }?.let { e ->
+            return@withContext try { ebookPages(e, withStats) } catch (x: Exception) { null } catch (x: OutOfMemoryError) { warn("book pages ran out of memory: ${e.ref.key}"); null }
+        }
         val s = lock.withLock { current?.takeIf { it.id == sessionId } } ?: return@withContext null
         try {
             bookPages(s, withStats, fixedLayout)
@@ -218,6 +281,7 @@ class BookOpener(
      */
     fun bookText(sessionId: String): BookText? =
         pdfBook(sessionId)?.let { b -> PdfBookText(b.document) { !b.closed } } // C-118 (5): page = section, at background priority
+            ?: currentEbook?.takeIf { it.id == sessionId }?.let { e -> EbookBookText(e.opened.book) { !e.closed } } // C-131
             ?: current?.takeIf { it.id == sessionId }?.let { ZipBookText(it.zip) }
 
     /** Under [lock]: the warm session is closed for good (another EPUB opens: one warm book, P-060). */
@@ -250,6 +314,37 @@ internal fun mayNeedSplit(zip: ZipReader, policy: ChunkPolicy): Boolean = zip.en
 }
 
 private val DOCUMENTS = setOf("xhtml", "xht", "html", "htm")
+
+/** C-131: first bytes the ebook path takes (readable or refused with its reason); a zip is decided by its entries. */
+private val EBOOK_SNIFFS = setOf(EbookSniff.MOBI, EbookSniff.FB2, EbookSniff.KFX, EbookSniff.TOPAZ, EbookSniff.PALMDOC)
+
+/** C-131 (3): the reader's message for a refused MOBI-family or FB2 file. */
+internal fun EbookRejection.openFailure(): OpenFailure = when (this) {
+    EbookRejection.DRM -> OpenFailure.DRM
+    EbookRejection.KFX -> OpenFailure.KFX
+    EbookRejection.TOPAZ -> OpenFailure.TOPAZ
+    EbookRejection.PRINT_REPLICA -> OpenFailure.PRINT_REPLICA
+    EbookRejection.DAMAGED -> OpenFailure.DAMAGED
+}
+
+/** C-131: section stats of a MOBI or FB2 book, one per converter section (a section without a document counts as empty). */
+internal fun ebookStats(e: EbookSession): List<SectionStat> {
+    val b = e.opened.book
+    return (0 until b.sectionCount).map { i ->
+        val m = try { b.sectionMarkup(i) } catch (x: IOException) { throw x } catch (x: Exception) { null }
+        m?.let { runCatching { app.fernreader.core.epub.text.TextExtractor.extract(it) }.getOrNull() }?.let { SectionStat(it.compactLength, it.imageCount) } ?: SectionStat(0, 0)
+    }
+}
+
+/** C-131 / C-083: book pages of a MOBI or FB2 book (pagebreak markers, else virtual pages), with stats from the same pass. */
+internal fun ebookPages(e: EbookSession, withStats: Boolean): BookPagesResult {
+    val b = e.opened.book
+    val stats = if (withStats) arrayOfNulls<SectionStat>(b.sectionCount) else null
+    val pages = BookPagesBuilder.buildSections(b.sectionCount, { if (e.closed) throw IOException("closed") else b.sectionMarkup(it) }) { i, ex ->
+        stats?.set(i, ex?.let { SectionStat(it.compactLength, it.imageCount) } ?: SectionStat(0, 0))
+    }
+    return BookPagesResult(pages, stats?.map { it ?: SectionStat(0, 0) })
+}
 
 /** A PDF's header (`%PDF-`) lies in its first 1024 bytes (readers accept junk before it). False when unreadable. */
 internal fun looksLikePdf(src: app.fernreader.core.epub.zip.RandomAccessSource): Boolean = try {

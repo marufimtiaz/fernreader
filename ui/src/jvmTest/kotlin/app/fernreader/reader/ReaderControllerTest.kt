@@ -699,6 +699,20 @@ class ReaderControllerTest {
         assertTrue(reader.sent.isEmpty())
     }
 
+    /** C-131: a MOBI or FB2 book opens in the WebView with its format, under the identity the opener computed. */
+    @Test fun an_ebook_opens_with_its_format_and_the_openers_identity() = runTest(dispatcher) {
+        opener.next = OpenResult.Ok("s-1", "e".repeat(64), 100, format = app.fernreader.core.data.BookFormat.FB2, identityKey = "fb2-identity")
+        val c = controller()
+        c.open(SourceRef.File("/books/tale.fbz")); advanceUntilIdle()
+        assertEquals("fb2", (reader.sent.single() as ToWeb.Open).format)
+        reader.events.emit(opened()); advanceUntilIdle()
+        val book = db.libraryDao().byIdentity("fb2-identity")
+        assertNotNull(book)
+        assertEquals(app.fernreader.core.data.BookFormat.FB2, book.format)
+        c.searchFor("tale"); advanceUntilIdle()
+        assertEquals(Triple(book.id, "e".repeat(64), "s-1"), searchPort.ensured.last()) // the index is keyed by the session digest
+    }
+
     // C1 + I1 (F-037, R-009): the same book reached through another source resumes at its saved position, and the
     // book-start relocates before that jump has landed never replace the saved position.
     @Test fun same_book_via_new_source_jumps_to_saved_position_and_keeps_it_until_landed() = runTest(dispatcher) {

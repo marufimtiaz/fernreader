@@ -55,7 +55,8 @@ export function pressedImage(target: Element | null): PressedImage | null {
  */
 export function imagePath(src: string, sectionHref: string | undefined, hrefOf: (url: string) => string | undefined): string | null {
   let path: string | null
-  if (src.startsWith('blob:')) path = hrefOf(src) ?? null
+  // blob: (EPUB, MOBI resources) and data: (FB2 binaries, C-131) URLs stand for a book resource the book can name
+  if (src.startsWith('blob:') || src.startsWith('data:')) path = hrefOf(src) ?? null
   else if (/^[a-z][\w+.-]*:/i.test(src) || src.startsWith('//')) path = null
   else path = resolveEntry(src, sectionHref ?? '')
   return path && !/\.svgz?$/i.test(path) ? path : null

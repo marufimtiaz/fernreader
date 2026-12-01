@@ -8,7 +8,8 @@ export type TocItem = { label: string; href: string; depth: number; missing: boo
 
 export type ToWeb =
   | { v: 1; type: 'ping'; id: number }
-  | { v: 1; type: 'open'; sessionId: string; position: string | null; texts: { missingPart: string } & Partial<ChapterTexts>; settings?: WebSettings; continued?: number[] }
+  /** [format]: C-131, how the book file is read (absent: EPUB). */
+  | { v: 1; type: 'open'; sessionId: string; position: string | null; texts: { missingPart: string } & Partial<ChapterTexts>; settings?: WebSettings; continued?: number[]; format?: 'epub' | 'mobi' | 'fb2' }
   | { v: 1; type: 'close' }
   | { v: 1; type: 'next' }
   | { v: 1; type: 'prev' }

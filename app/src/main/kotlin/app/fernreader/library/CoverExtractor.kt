@@ -7,6 +7,7 @@ import android.util.Log
 import app.fernreader.core.data.BookFormat
 import app.fernreader.core.data.CoverJob
 import app.fernreader.core.data.LibraryRepository
+import app.fernreader.core.ebook.EbookFiles
 import app.fernreader.core.pdf.PdfEngine
 import app.fernreader.core.pdf.PdfOpenResult
 import app.fernreader.core.pdf.PdfPriority
@@ -41,6 +42,39 @@ class CoverExtractor(private val dir: File, private val pdf: PdfEngine? = null) 
             val cover = (r as? LoadResult.Ok)?.pkg?.coverPath ?: return null
             zip!!.readBytes(zip.entry(cover) ?: return null, 20L shl 20)
         }
+        thumbnail(bookId, bytes)
+    } catch (e: Retry) {
+        throw e
+    } catch (e: Exception) { // a damaged book or image never stops the queue
+        Log.w("EPR", "cover failed: $path: $e")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w("EPR", "cover too large: $path")
+        null
+    }
+
+    /**
+     * C-131: the cover a MOBI or FB2 book names (EXTH cover or thumbnail record; FB2 `coverpage`), as the converter's
+     * `getCover()` gives it. Null without one; a refused or damaged file has none.
+     */
+    fun extractEbook(bookId: String, path: String): String? = try {
+        val source = try { openFileSource(path) } catch (e: java.io.IOException) { throw Retry(e) }
+        val bytes = source.use { src -> EbookFiles.open(src).book.coverBytes() }
+        bytes?.let { thumbnail(bookId, it) }
+    } catch (e: Retry) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("EPR", "ebook cover failed: $path: $e")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w("EPR", "ebook cover too large: $path")
+        null
+    } catch (e: StackOverflowError) {
+        null
+    }
+
+    /** A downsampled thumbnail of image [bytes] saved for [bookId]; null when they are not a usable bitmap. */
+    private fun thumbnail(bookId: String, bytes: ByteArray): String? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null // not a bitmap (e.g. an SVG cover)
@@ -52,20 +86,16 @@ class CoverExtractor(private val dir: File, private val pdf: PdfEngine? = null) 
         val thumb = if (decoded.width > MAX_WIDTH) {
             Bitmap.createScaledBitmap(decoded, MAX_WIDTH, (decoded.height.toLong() * MAX_WIDTH / decoded.width).toInt().coerceAtLeast(1), true)
         } else decoded
-        save(bookId, thumb)
-    } catch (e: Retry) {
-        throw e
-    } catch (e: Exception) { // a damaged book or image never stops the queue
-        Log.w("EPR", "cover failed: $path: $e")
-        null
-    } catch (e: OutOfMemoryError) {
-        Log.w("EPR", "cover too large: $path")
-        null
+        return save(bookId, thumb)
     }
 
     /** The thumbnail for a [CoverQueue] job: EPUB or PDF by the book's format. Throws [Retry] like [extract]. */
     suspend fun extract(job: CoverJob): String? =
-        if (job.format == BookFormat.PDF) extractPdf(job.bookId, job.path) else extract(job.bookId, job.path)
+        when (job.format) {
+            BookFormat.PDF -> extractPdf(job.bookId, job.path)
+            BookFormat.MOBI, BookFormat.FB2 -> extractEbook(job.bookId, job.path) // C-131
+            else -> extract(job.bookId, job.path)
+        }
 
     /**
      * C-118 (1): the first page of the PDF at [path], [MAX_WIDTH] px wide (narrower for a page taller than
