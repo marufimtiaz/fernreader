@@ -274,7 +274,7 @@ class MainActivity : ComponentActivity() {
                         if (pdfShown) app.fernreader.reader.PdfSurface(pdfReader, background = theme.background, fullscreen = rs.fullscreen, pageGestures = pageGestures)
                     },
                     fonts = fonts, formatDate = { ms -> dateFormat.format(java.util.Date(ms)) },
-                    onOpenPicker = { pick.launch(arrayOf("application/epub+zip", "application/pdf", "application/octet-stream")) },
+                    onOpenPicker = { pick.launch(PICK_TYPES) },
                     onGrantAccess = access::request, onLeave = ::finish,
                     onOpen = ::openBook, onBack = { goBack() }, onRescan = graph.scans::rescan,
                     onLibraryShown = graph.scans::onViewShown,
@@ -724,3 +724,10 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
+/** The picker's types (F-013, C-118; C-131: MOBI/AZW/AZW3 and FB2, plain or zipped); providers often say octet-stream. */
+private val PICK_TYPES = arrayOf(
+    "application/epub+zip", "application/pdf", "application/octet-stream",
+    "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "application/vnd.amazon.mobi8-ebook", "application/x-mobi8-ebook",
+    "application/x-fictionbook+xml", "application/x-fictionbook", "text/fb2+xml", "application/x-zip-compressed-fb2", "application/zip",
+)

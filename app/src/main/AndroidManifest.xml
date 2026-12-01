@@ -30,7 +30,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- F-013: open EPUB files from other apps, by MIME type or, for providers that send a generic type, by name.
-                 C-118: PDFs too, shown by the PDF page view. -->
+                 C-118: PDFs too, shown by the PDF page view. C-131: MOBI/AZW/AZW3 and FB2 (plain and zipped). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -39,6 +39,14 @@
                 <data android:scheme="file" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+                <data android:mimeType="application/x-mobi8-ebook" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/x-fictionbook" />
+                <data android:mimeType="text/fb2+xml" />
+                <data android:mimeType="application/x-zip-compressed-fb2" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -55,6 +63,30 @@
                 <data android:pathPattern=".*\\..*\\.pdf" />
                 <data android:pathPattern=".*\\.PDF" />
                 <data android:pathPattern=".*\\..*\\.PDF" />
+                <data android:pathPattern=".*\\.mobi" />
+                <data android:pathPattern=".*\\..*\\.mobi" />
+                <data android:pathPattern=".*\\.MOBI" />
+                <data android:pathPattern=".*\\..*\\.MOBI" />
+                <data android:pathPattern=".*\\.azw" />
+                <data android:pathPattern=".*\\..*\\.azw" />
+                <data android:pathPattern=".*\\.AZW" />
+                <data android:pathPattern=".*\\..*\\.AZW" />
+                <data android:pathPattern=".*\\.azw3" />
+                <data android:pathPattern=".*\\..*\\.azw3" />
+                <data android:pathPattern=".*\\.AZW3" />
+                <data android:pathPattern=".*\\..*\\.AZW3" />
+                <data android:pathPattern=".*\\.fb2" />
+                <data android:pathPattern=".*\\..*\\.fb2" />
+                <data android:pathPattern=".*\\.FB2" />
+                <data android:pathPattern=".*\\..*\\.FB2" />
+                <data android:pathPattern=".*\\.fbz" />
+                <data android:pathPattern=".*\\..*\\.fbz" />
+                <data android:pathPattern=".*\\.FBZ" />
+                <data android:pathPattern=".*\\..*\\.FBZ" />
+                <data android:pathPattern=".*\\.fb2\\.zip" />
+                <data android:pathPattern=".*\\..*\\.fb2\\.zip" />
+                <data android:pathPattern=".*\\.FB2\\.ZIP" />
+                <data android:pathPattern=".*\\..*\\.FB2\\.ZIP" />
             </intent-filter>
             <!-- F-090: opening a backup file from a file manager offers restore. -->
             <intent-filter>

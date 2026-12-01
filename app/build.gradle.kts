@@ -92,6 +92,7 @@ dependencies {
     implementation(project(":core:epub"))
     implementation(project(":core:data"))
     implementation(project(":core:search"))
+    implementation(project(":core:ebook")) // C-131: MOBI and FB2 sessions, covers
     implementation(project(":core:pdf"))
     implementation(project(":ui"))
     implementation(libs.coil.compose) // the app configures the image loader for covers (memory, P-060)
@@ -124,6 +125,12 @@ val checkFdroidClean by tasks.registering {
     }
 }
 tasks.named("check") { dependsOn(checkFdroidClean) }
+
+// C-131: the generated MOBI/FB2 test books (tools/gen_ebooks.py) for the opener's unit tests.
+tasks.withType<Test>().configureEach {
+    dependsOn(":core:ebook:generateTestEbooks")
+    systemProperty("ebooks.dir", project(":core:ebook").layout.buildDirectory.dir("test-ebooks").get().asFile.absolutePath)
+}
 
 val readerWebDir = rootProject.layout.projectDirectory.dir("reader-web")
 

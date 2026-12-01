@@ -49,6 +49,18 @@ class LibraryFilterTest {
         assertEquals(books.map { it.id }.toSet(), ids(LibraryFilter(formats = setOf(FormatFilter.EPUB, FormatFilter.PDF)))) // alternatives
     }
 
+    /** C-131: MOBI/AZW3 and FB2 are their own choices, alternatives with EPUB and PDF like those two. */
+    @Test fun mobi_and_fb2_formats() {
+        val more = books + book("voyage", format = BookFormat.MOBI) + book("atlas", format = BookFormat.MOBI, opened = 11) + book("tale", format = BookFormat.FB2)
+        assertEquals(setOf("voyage", "atlas"), ids(LibraryFilter(formats = setOf(FormatFilter.MOBI)), more))
+        assertEquals(setOf("tale"), ids(LibraryFilter(formats = setOf(FormatFilter.FB2)), more))
+        assertEquals(setOf("voyage", "atlas", "tale", "paper", "report", "scan"), ids(LibraryFilter(formats = setOf(FormatFilter.MOBI, FormatFilter.FB2, FormatFilter.PDF)), more))
+        assertEquals(setOf("voyage", "atlas", "tale"), ids(LibraryFilter(formats = setOf(FormatFilter.MOBI, FormatFilter.FB2), progress = setOf(ProgressFilter.NOT_STARTED)), more))
+        assertEquals(emptySet(), ids(LibraryFilter(formats = setOf(FormatFilter.MOBI, FormatFilter.FB2), progress = setOf(ProgressFilter.READING)), more))
+        assertEquals(LibraryFilter(formats = setOf(FormatFilter.MOBI, FormatFilter.FB2)), LibraryFilter.decode(LibraryFilter(formats = setOf(FormatFilter.MOBI, FormatFilter.FB2)).encode()))
+        assertEquals(listOf("EPUB", "PDF", "MOBI/AZW3", "FB2"), FormatFilter.entries.map { app.fernreader.ui.Copy.formatName(it) })
+    }
+
     @Test fun progress_alone() {
         assertEquals(setOf("new", "opened0", "scan"), ids(LibraryFilter(progress = setOf(ProgressFilter.NOT_STARTED)))) // never opened or at 0
         assertEquals(setOf("half", "marked", "paper"), ids(LibraryFilter(progress = setOf(ProgressFilter.READING))))

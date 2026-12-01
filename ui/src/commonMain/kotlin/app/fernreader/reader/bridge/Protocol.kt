@@ -17,6 +17,8 @@ import kotlinx.serialization.json.Json
     @Serializable @SerialName("open") data class Open(
         val v: Int = 1, val sessionId: String, val position: String? = null, val texts: WebTexts, val settings: WebSettings = WebSettings(),
         @EncodeDefault(EncodeDefault.Mode.NEVER) val continued: List<Int>? = null,
+        /** C-131: "mobi" or "fb2", read by foliate's converters from `<book>/book`; null for an EPUB. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val format: String? = null,
     ) : ToWeb
     @Serializable @SerialName("close") data class Close(val v: Int = 1) : ToWeb
     @Serializable @SerialName("next") data class Next(val v: Int = 1) : ToWeb

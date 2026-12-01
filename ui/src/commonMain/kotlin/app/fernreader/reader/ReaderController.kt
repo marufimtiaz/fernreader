@@ -196,6 +196,10 @@ class ReaderController(
         val map: PositionMap = PositionMap.Identity,
         /** C-118: a PDF, shown by the PDF page view. */
         val pdf: Boolean = false,
+        /** C-131: the stored format ([BookFormat]); MOBI and FB2 show in the WebView through foliate's converters. */
+        val format: String = if (pdf) BookFormat.PDF else BookFormat.EPUB,
+        /** C-131: the library identity the opener computed (MOBI, FB2); null = from `opened`'s identifier and [cdDigest]. */
+        val identityKey: String? = null,
     ) {
         var bookId: String? = null
         var last: PositionWriter.Update? = null
@@ -417,7 +421,8 @@ class ReaderController(
                 is OpenResult.Failed -> _state.update { it.copy(loading = false, error = ReaderError.Open(r.reason)) }
                 is OpenResult.Ok -> try {
                     val pdf = r.format == BookFormat.PDF && pdfReader != null
-                    val s = Session(r.sessionId, ref, r.cdDigest, r.size, hadPosition = saved != null, map = r.map, pdf = pdf).also { it.bookId = known }
+                    val s = Session(r.sessionId, ref, r.cdDigest, r.size, hadPosition = saved != null, map = r.map, pdf = pdf,
+                        format = if (pdf) BookFormat.PDF else r.format, identityKey = r.identityKey).also { it.bookId = known }
                     val p = if (pdf) pdfReader!! else reader
                     if (pdf) _state.update { it.copy(pdf = true) } // the PDF view takes the WebView's place (ReaderSurface)
                     p.isReady.first { it }
@@ -426,7 +431,8 @@ class ReaderController(
                     session = s
                     probe.ev("open_sent", ref.key)
                     readerView.send(ToWeb.Open(sessionId = s.id, position = saved?.cfi?.let(s.map::cfiToVirtual), texts = texts, settings = web(),
-                        continued = (s.map as? ChunkMap)?.continuedSections?.takeIf { it.isNotEmpty() }))
+                        continued = (s.map as? ChunkMap)?.continuedSections?.takeIf { it.isNotEmpty() },
+                        format = s.format.takeIf { it == BookFormat.MOBI || it == BookFormat.FB2 }))
                 } catch (e: CancellationException) {
                     release(r.sessionId)
                     throw e
@@ -1507,8 +1513,8 @@ class ReaderController(
         val s = session ?: return
         when (m) {
             is FromWeb.Opened -> if (m.sessionId == s.id) {
-                val identity = BookIdentity.of(m.identifier, s.cdDigest)
-                val rec = library.recordOpened(OpenedBookInfo(identity, m.title, m.authors, s.ref, s.size, if (s.pdf) BookFormat.PDF else BookFormat.EPUB))
+                val identity = s.identityKey ?: BookIdentity.of(m.identifier, s.cdDigest)
+                val rec = library.recordOpened(OpenedBookInfo(identity, m.title, m.authors, s.ref, s.size, s.format))
                 s.bookId = rec.bookId
                 if (session !== s) return // closed (or another book opened) while recording
                 searcher.bookKnown()

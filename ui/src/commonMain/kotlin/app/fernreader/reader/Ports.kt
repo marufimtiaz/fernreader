@@ -14,8 +14,11 @@ interface ReaderPort {
     fun send(m: ToWeb)
 }
 
-/** [PDF_PASSWORD]: C-118, a password-protected PDF (out of scope for now: said clearly). */
-enum class OpenFailure { NO_ACCESS, NOT_A_ZIP, DAMAGED, PDF_PASSWORD }
+/**
+ * [PDF_PASSWORD]: C-118, a password-protected PDF (out of scope for now: said clearly). [DRM], [KFX], [TOPAZ] and
+ * [PRINT_REPLICA]: C-131 (3), Kindle files the app refuses with their own message; a broken MOBI or FB2 is [DAMAGED].
+ */
+enum class OpenFailure { NO_ACCESS, NOT_A_ZIP, DAMAGED, PDF_PASSWORD, DRM, KFX, TOPAZ, PRINT_REPLICA }
 
 sealed interface OpenResult {
     /**
@@ -23,10 +26,14 @@ sealed interface OpenResult {
      * the identity). Every position between the reader and storage goes through it (plan: Global Constraints).
      * [format]: C-118, [BookFormat.EPUB] (the WebView reader) or [BookFormat.PDF] (the PDF page view); for a PDF,
      * [cdDigest] is its content digest (PdfIdentity), which with `opened`'s identifier gives the scanner's identity.
+     * C-131: [BookFormat.MOBI] and [BookFormat.FB2] show in the WebView reader through foliate's converters; their
+     * [identityKey] is the library identity as the scanner computes it (core:ebook), and [cdDigest] is the session
+     * digest that keys the search index and page caches (it changes with the converter version).
      */
     data class Ok(
         val sessionId: String, val cdDigest: String, val size: Long, val map: PositionMap = PositionMap.Identity,
         val format: String = app.fernreader.core.data.BookFormat.EPUB,
+        val identityKey: String? = null,
     ) : OpenResult
     data class Failed(val reason: OpenFailure) : OpenResult
 }
