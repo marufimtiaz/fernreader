@@ -160,6 +160,7 @@ class PdfReaderEngine(
             _events.emit(FromWeb.Error(sessionId = sid, kind = "open", message = "no such PDF session")); return
         }
         sessionId = sid
+        m.history?.let { linkHistory.addAll(it) } // C-132 (7): the tab's history from its last session
         openAt = android.os.SystemClock.uptimeMillis()
         apply(m.settings)
         openJob = scope.launch {
@@ -284,7 +285,7 @@ class PdfReaderEngine(
         if (at != null) goTo(at)
     }
 
-    private fun sendHistory(sid: String) = _events.emit(FromWeb.History(sessionId = sid, depth = linkHistory.size))
+    private fun sendHistory(sid: String) = _events.emit(FromWeb.History(sessionId = sid, depth = linkHistory.size, entries = linkHistory.toList()))
 
     private fun seek(id: Int?) { if (id != null) seekId = id; relocate(force = true) }
 

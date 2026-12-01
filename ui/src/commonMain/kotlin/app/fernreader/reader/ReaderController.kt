@@ -232,6 +232,8 @@ class ReaderController(
         var linkDepth = 0
         /** `back` commands sent and not yet answered by a `history`. */
         var pendingBacks = 0
+        /** C-132 (7): the followed-links history itself (virtual CFIs, oldest first), as last reported or handed over. */
+        var linkEntries: List<String> = emptyList()
         /** F-041: the book's bookmarks as last read (book order), watched from `opened` until the session ends. */
         var bookmarkList: List<Bookmark> = emptyList()
         var bookmarkJob: Job? = null
@@ -334,6 +336,31 @@ class ReaderController(
      * book without them, and Battery Saver does not apply (C-107: a percentage instead). Only then does the counter run.
      */
     private fun screenPagesShown() = !saving() && !(useBookPages(_settings.value, fixedLayoutBook.value) && !bookPagesMissing.value)
+    /**
+     * C-132 (7): each tab's followed-links history (F-042) while another tab is shown: original CFIs (or `pdf:` positions),
+     * oldest first, by library book id (or by source key for a book not yet in the library). Kept when a book closes for
+     * another (a tab switch), handed back when it opens again, dropped with its tab ([forgetLinkHistory]). Memory only:
+     * a tab restored after a restart starts with no history, as a book opened from the library does.
+     */
+    private val linkHistories = HashMap<String, List<String>>()
+
+    /** C-132 (7): the tab of [key] (library book [bookId]) closed: its followed-links history goes. */
+    fun forgetLinkHistory(key: String, bookId: String?) {
+        linkHistories.remove(key)
+        bookId?.let { linkHistories.remove(it) }
+    }
+
+    /** C-132 (7): all tabs closed. */
+    fun forgetAllLinkHistories() = linkHistories.clear()
+
+    /** C-132 (7): the closing session's history stays with its tab (the entries Back has not popped yet). */
+    private fun keepLinkHistory(s: Session) {
+        val entries = s.linkEntries.take(s.linkDepth.coerceAtLeast(0)).map(s.map::cfiToOriginal)
+        linkHistories.remove(s.ref.key)
+        s.bookId?.let { linkHistories.remove(it) }
+        if (entries.isNotEmpty()) linkHistories[s.bookId ?: s.ref.key] = entries
+    }
+
     /** F-050 search state for the open book (reset when another opens). */
     val searcher = ReaderSearch(
         scope, search, searchHistory, probe,
@@ -432,10 +459,14 @@ class ReaderController(
                     settingsLoaded.await()
                     readerView = p
                     session = s
+                    // C-132 (7): the tab's followed-links history from its last session; Back walks it as before the switch
+                    val history = (known?.let { linkHistories[it] } ?: linkHistories[ref.key]).orEmpty().map(s.map::cfiToVirtual)
+                    s.linkEntries = history; s.linkDepth = history.size
                     probe.ev("open_sent", ref.key)
                     readerView.send(ToWeb.Open(sessionId = s.id, position = saved?.cfi?.let(s.map::cfiToVirtual), texts = texts, settings = web(),
                         continued = (s.map as? ChunkMap)?.continuedSections?.takeIf { it.isNotEmpty() },
-                        format = s.format.takeIf { it == BookFormat.MOBI || it == BookFormat.FB2 }))
+                        format = s.format.takeIf { it == BookFormat.MOBI || it == BookFormat.FB2 },
+                        history = history.takeIf { it.isNotEmpty() }))
                 } catch (e: CancellationException) {
                     release(r.sessionId)
                     throw e
@@ -626,6 +657,7 @@ class ReaderController(
         s?.bookmarkJob?.cancel()
         s?.annotationJob?.cancel()
         s?.let(::saveNote) // a sheet open when the book closes keeps its note
+        s?.let(::keepLinkHistory) // C-132 (7): a tab switch keeps the tab's history
         searcher.reset()
         selectionCard.hide()
         bookNumbers.reset(); fixedLayoutBook.value = false
@@ -1596,6 +1628,7 @@ class ReaderController(
                 // The web side answers every `back` with one `history`; Backs not answered yet will still pop entries.
                 if (s.pendingBacks > 0) s.pendingBacks--
                 s.linkDepth = (m.depth - s.pendingBacks).coerceAtLeast(0)
+                m.entries?.let { s.linkEntries = it }
             }
             is FromWeb.Footnote -> if (m.sessionId == s.id) {
                 _state.update { it.copy(footnoteOpen = m.open, chromeVisible = if (m.open) false else it.chromeVisible) }

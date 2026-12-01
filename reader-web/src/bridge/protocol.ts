@@ -9,7 +9,7 @@ export type TocItem = { label: string; href: string; depth: number; missing: boo
 export type ToWeb =
   | { v: 1; type: 'ping'; id: number }
   /** [format]: C-131, how the book file is read (absent: EPUB). */
-  | { v: 1; type: 'open'; sessionId: string; position: string | null; texts: { missingPart: string } & Partial<ChapterTexts>; settings?: WebSettings; continued?: number[]; format?: 'epub' | 'mobi' | 'fb2' }
+  | { v: 1; type: 'open'; sessionId: string; position: string | null; texts: { missingPart: string } & Partial<ChapterTexts>; settings?: WebSettings; continued?: number[]; format?: 'epub' | 'mobi' | 'fb2'; history?: string[] }
   | { v: 1; type: 'close' }
   | { v: 1; type: 'next' }
   | { v: 1; type: 'prev' }
@@ -78,8 +78,8 @@ export type FromWeb =
    * px. Nothing is selected for it. Taps on pictures stay `tap`s.
    */
   | { v: 1; type: 'imageLongPressed'; sessionId: string; path: string; alt: string; width: number; height: number }
-  /** F-042: entries in the followed-links history after a push or a pop (0 = Back leaves the book). */
-  | { v: 1; type: 'history'; sessionId: string; depth: number }
+  /** F-042: entries in the followed-links history after a push or a pop (0 = Back leaves the book); C-132 (7): the entries. */
+  | { v: 1; type: 'history'; sessionId: string; depth: number; entries?: string[] }
   /** F-043: the footnote popup opened or closed (a tap outside closes it on the web side). */
   | { v: 1; type: 'footnote'; sessionId: string; open: boolean }
   /** F-044: an external http(s) or mailto link was tapped ([href] normalised; other schemes are never sent). */

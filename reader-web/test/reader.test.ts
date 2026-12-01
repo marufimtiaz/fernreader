@@ -62,8 +62,8 @@ const settle = () => vi.advanceTimersByTimeAsync(40)
 let sent: FromWeb[]
 let bridge: Bridge
 const send = (m: ToWeb) => bridge.receive(JSON.stringify(m))
-const open = (sessionId: string, position: string | null = null) =>
-  send({ v: 1, type: 'open', sessionId, position, texts: { missingPart: 'missing' } })
+const open = (sessionId: string, position: string | null = null, history?: string[]) =>
+  send({ v: 1, type: 'open', sessionId, position, texts: { missingPart: 'missing' }, ...(history ? { history } : {}) })
 const types = () => sent.map(m => m.type)
 
 beforeAll(() => {
@@ -748,7 +748,7 @@ describe('links, history, footnotes (F-042, F-043, F-044)', () => {
     const v = FakeView.all[0]
     const e = link(v, ch1.querySelectorAll('a')[1], 'OEBPS/ch2.xhtml#target'); await settle()
     expect(e.defaultPrevented).toBe(true) // foliate's own navigation is not used
-    expect(without('relocate')).toEqual([{ v: 1, type: 'history', sessionId: 's1', depth: 1 }])
+    expect(without('relocate')).toEqual([{ v: 1, type: 'history', sessionId: 's1', depth: 1, entries: ['cfi-origin'] }])
     expect(v.goTo).toHaveBeenCalledWith('OEBPS/ch2.xhtml#target')
     expect(sent.filter(m => m.type === 'relocate').map(m => (m as { cfi: string }).cfi)).toEqual(['OEBPS/ch2.xhtml#target'])
   })
@@ -762,7 +762,7 @@ describe('links, history, footnotes (F-042, F-043, F-044)', () => {
     sent = []
     send({ v: 1, type: 'back' }); await settle()
     expect(sent.filter(m => m.type !== 'painted')).toEqual([
-      { v: 1, type: 'history', sessionId: 's1', depth: 1 },
+      { v: 1, type: 'history', sessionId: 's1', depth: 1, entries: ['cfi-origin'] },
       expect.objectContaining({ type: 'relocate', cfi: 'cfi-later' }),
     ])
     sent = []
@@ -770,8 +770,27 @@ describe('links, history, footnotes (F-042, F-043, F-044)', () => {
     expect(sent.filter(m => m.type !== 'painted').map(m => (m as any).cfi ?? (m as any).depth)).toEqual([0, 'cfi-origin'])
     sent = []; v.goTo.mockClear()
     send({ v: 1, type: 'back' }); await settle()
-    expect(without('x')).toEqual([{ v: 1, type: 'history', sessionId: 's1', depth: 0 }])
+    expect(without('x')).toEqual([{ v: 1, type: 'history', sessionId: 's1', depth: 0, entries: [] }])
     expect(v.goTo).not.toHaveBeenCalled()
+  })
+
+  it('C-132 (7): an open with the tab\'s history starts with it, and back walks it', async () => {
+    h.epubInit.mockImplementation(async () => linkBook())
+    open('s1', 'cfi-here', ['cfi-a', 'cfi-b']); await settle(); sent = []
+    const v = FakeView.all[0]
+    expect(types()).not.toContain('history') // the app knows the depth it handed over
+    send({ v: 1, type: 'back' }); await settle()
+    expect(sent.filter(m => m.type !== 'painted')).toEqual([
+      { v: 1, type: 'history', sessionId: 's1', depth: 1, entries: ['cfi-a'] },
+      expect.objectContaining({ type: 'relocate', cfi: 'cfi-b' }),
+    ])
+    sent = []
+    link(v, ch1.querySelectorAll('a')[1], 'OEBPS/ch2.xhtml#target'); await settle()
+    expect(without('relocate')).toEqual([{ v: 1, type: 'history', sessionId: 's1', depth: 2, entries: ['cfi-a', 'cfi-b'] }])
+    // a new open without one starts empty
+    send({ v: 1, type: 'close' }); open('s2', null); await settle(); sent = []
+    send({ v: 1, type: 'back' }); await settle()
+    expect(without('x')).toEqual([{ v: 1, type: 'history', sessionId: 's2', depth: 0, entries: [] }])
   })
 
   it('TOC jumps do not create history entries, and a new open starts with none', async () => {
@@ -782,7 +801,7 @@ describe('links, history, footnotes (F-042, F-043, F-044)', () => {
     link(v, ch1.querySelectorAll('a')[1], 'OEBPS/ch2.xhtml#target'); await settle()
     send({ v: 1, type: 'close' }); open('s2', null); await settle(); sent = []
     send({ v: 1, type: 'back' }); await settle()
-    expect(without('x')).toEqual([{ v: 1, type: 'history', sessionId: 's2', depth: 0 }])
+    expect(without('x')).toEqual([{ v: 1, type: 'history', sessionId: 's2', depth: 0, entries: [] }])
   })
 
   it('a note reference opens the popup with the note text instead of navigating', async () => {
@@ -838,7 +857,7 @@ describe('links, history, footnotes (F-042, F-043, F-044)', () => {
     expect(popup()).toBeNull()
     expect(without('relocate')).toEqual([
       { v: 1, type: 'footnote', sessionId: 's1', open: false },
-      { v: 1, type: 'history', sessionId: 's1', depth: 1 },
+      { v: 1, type: 'history', sessionId: 's1', depth: 1, entries: ['cfi-origin'] },
     ])
     expect(v.goTo).toHaveBeenCalledWith('OEBPS/ch1.xhtml#r5')
   })

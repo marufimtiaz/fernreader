@@ -80,7 +80,8 @@ export class Reader {
   /**
    * F-042 followed-links history: the exact location (CFI) where each followed link was tapped, newest last. Only
    * links push; TOC, search and slider jumps do not (Back after them leaves the book). foliate's own view.history is
-   * not used: it also records every goTo and goToFraction. Reset per open; the app mirrors its depth (`history`).
+   * not used: it also records every goTo and goToFraction. Per open it starts with what the app hands over (C-132 (7):
+   * the tab's history from its last session, else empty); the app mirrors it (`history`: the depth and the entries).
    */
   private links: string[] = []
   /** F-043 note popup in the host page. */
@@ -456,7 +457,7 @@ export class Reader {
             previousChapterUntitled: m.texts.previousChapterUntitled ?? DEFAULT_CHAPTER_TEXTS.previousChapterUntitled,
           }
           this.continued = new Set(m.continued ?? [])
-          void this.open(m.sessionId, m.position, m.texts.missingPart, m.format ?? 'epub'); break
+          void this.open(m.sessionId, m.position, m.texts.missingPart, m.format ?? 'epub', m.history ?? []); break
         case 'setSettings': this.setSettings(m.settings); break
         case 'goToFraction': this.enqueue({ kind: 'fraction', fraction: m.fraction, id: m.id }); break
         case 'close': this.close(); break
@@ -480,9 +481,10 @@ export class Reader {
     })
   }
 
-  private async open(sessionId: string, position: string | null, missingPart: string, format: 'epub' | EbookFormat = 'epub') {
+  private async open(sessionId: string, position: string | null, missingPart: string, format: 'epub' | EbookFormat = 'epub', history: string[] = []) {
     this.close()
     this.sessionId = sessionId
+    this.links = [...history] // C-132 (7): the tab's history from its last session (the app keeps it per tab)
     this.bookmarks = []
     this.annotations.clear()
     this.selection.reset()
@@ -1108,7 +1110,7 @@ export class Reader {
   }
 
   private sendHistory() {
-    if (this.sessionId) this.bridge.send({ v: 1, type: 'history', sessionId: this.sessionId, depth: this.links.length })
+    if (this.sessionId) this.bridge.send({ v: 1, type: 'history', sessionId: this.sessionId, depth: this.links.length, entries: [...this.links] })
   }
 
   private sendFootnote(open: boolean) {

@@ -29,7 +29,8 @@ function validShape(m: Record<string, unknown>): boolean {
       return isStr(m.sessionId) && !!t && typeof t === 'object' && isStr(t.missingPart) &&
         chapterTexts.every(k => t[k] == null || isStr(t[k])) &&
         (m.continued == null || (Array.isArray(m.continued) && (m.continued as unknown[]).every(i => Number.isInteger(i) && (i as number) > 0))) &&
-        (m.position == null || isStr(m.position)) && (m.settings == null || validSettings(m.settings))
+        (m.position == null || isStr(m.position)) && (m.settings == null || validSettings(m.settings)) &&
+        (m.history == null || (Array.isArray(m.history) && (m.history as unknown[]).every(isStr)))
     }
     case 'goTo': return isStr(m.target) && (m.id == null || Number.isInteger(m.id))
     case 'goToText': return Number.isInteger(m.sectionIndex) && (m.sectionIndex as number) >= 0 && Number.isInteger(m.offset) &&
