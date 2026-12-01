@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -65,6 +67,45 @@ class SearchFlowTest {
             assertNotNull(results.first().chapter)
             h.select(results.first())
             h.stop()
+        }
+    }
+
+    /** The drawing tagged [id] on the page (`__readerTest.annotation`): its overlay box, or null when not drawn. */
+    private suspend fun ReaderHarness.overlayBox(id: String): JSONObject? =
+        (JSONTokener(sc.js("JSON.stringify(window.__readerTest.annotation(${JSONObject.quote(id)}))")).nextValue() as? String)
+            ?.let { JSONTokener(it).nextValue() as? JSONObject }?.optJSONObject("overlay")
+
+    /** C-132 (2): a highlight on exactly the hit's range is drawn as a highlight while the search outline shows. */
+    @Test fun a_highlight_on_exactly_the_hit_is_drawn_with_the_search_outline(): Unit = runBlocking {
+        val wp = warAndPeace()
+        ActivityScenario.launch(MainActivity::class.java).use { sc ->
+            val h = ReaderHarness(sc, this)
+            h.ready(); h.open(wp)
+            awaitIndex(wp)
+            val bookId = graph.library.knownBookId(SourceRef.File(wp.path))!!
+            for (a in graph.annotations.annotations(bookId).first()) graph.annotations.remove(a.id) // a clean book
+            var id: String? = null
+            try {
+                val r = h.searchDone("Borodinó").first()
+                h.select(r)
+                val cfi = JSONTokener(sc.js("window.__readerTest.searchHighlight()")).nextValue() as String
+                id = graph.annotations.add(bookId, cfi, r.hit.spineIndex, r.hit.text, "", "green", "highlight").id
+                val (mark, outline) = withTimeout(8_000) {
+                    while (true) {
+                        val m = h.overlayBox(id!!); val o = h.overlayBox("er-search")
+                        if (m != null && o != null) return@withTimeout m to o
+                        delay(100)
+                    }
+                    @Suppress("UNREACHABLE_CODE") error("unreachable")
+                }
+                // both on the same word: the outline's box around the highlight's
+                assertTrue("highlight $mark inside outline $outline", mark.getDouble("w") > 0 &&
+                    outline.getDouble("x") <= mark.getDouble("x") + 1 && outline.getDouble("x") + outline.getDouble("w") >= mark.getDouble("x") + mark.getDouble("w") - 1)
+                assertEquals("still the search highlight", cfi, JSONTokener(sc.js("window.__readerTest.searchHighlight()")).nextValue())
+            } finally {
+                id?.let { graph.annotations.remove(it) }
+                h.stop()
+            }
         }
     }
 

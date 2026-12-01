@@ -5,6 +5,7 @@ import app.fernreader.core.data.AnnotationPort
 import app.fernreader.core.data.AnnotationStyle
 import app.fernreader.core.data.Bookmark
 import app.fernreader.core.data.HighlightColors
+import app.fernreader.core.search.PdfIndexKey
 import app.fernreader.reader.selection.SelectionCardModel
 import app.fernreader.core.data.BookmarkPort
 import app.fernreader.core.data.BookFormat
@@ -201,6 +202,8 @@ class ReaderController(
         /** C-131: the library identity the opener computed (MOBI, FB2); null = from `opened`'s identifier and [cdDigest]. */
         val identityKey: String? = null,
     ) {
+        /** The search index's key: [cdDigest], or for a PDF that with the PDF text version (C-132 (3)). */
+        val searchKey: String get() = if (pdf) PdfIndexKey.of(cdDigest) else cdDigest
         var bookId: String? = null
         var last: PositionWriter.Update? = null
         var painted = false
@@ -334,7 +337,7 @@ class ReaderController(
     /** F-050 search state for the open book (reset when another opens). */
     val searcher = ReaderSearch(
         scope, search, searchHistory, probe,
-        book = { session?.let { s -> s.bookId?.let { SearchBookRef(it, s.cdDigest, s.id) } } },
+        book = { session?.let { s -> s.bookId?.let { SearchBookRef(it, s.searchKey, s.id) } } },
         toc = { _state.value.toc },
         jump = { h -> goToText(TextPos(h.spineIndex, h.offset), h.length, h.text) },
         // Hits are in original sections, the contents' indexes in the reader's (virtual) ones.
@@ -509,7 +512,7 @@ class ReaderController(
             // The search index starts last, so its text pass never competes with the first page or the stats (5.1).
             try {
                 if (session === s) {
-                    search?.ensureIndex(id, s.cdDigest, s.id) // C-118 (5): a PDF's pages too, the same way
+                    search?.ensureIndex(id, s.searchKey, s.id) // C-118 (5): a PDF's pages too, the same way
                     searcher.watchTextLayer() // a scanned PDF says it has no searchable text
                 }
             } catch (e: CancellationException) {

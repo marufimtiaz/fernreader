@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BATCH, BATCH_BYTES, batches, boxPages, checkSection, selfCheck, splitSource, planBatch, readingOrder, stratifiedSample } from '../src/reader/counter'
+import { BATCH, BATCH_BYTES, batches, boxPages, checkSection, moveBodyEdges, selfCheck, splitSource, planBatch, readingOrder, stratifiedSample } from '../src/reader/counter'
 
 describe('stratifiedSample (S1: 12 sections spread over the book)', () => {
   const linear = Array.from({ length: 368 }, (_, i) => i)
@@ -291,5 +291,34 @@ describe('PageCounter yields to the page (C-113 b: each step a background-priori
     ;(counter as any).countAlone = async () => 2
     await counter.start(1)
     expect(msgs.at(-1).done).toBe(true)
+  })
+})
+
+describe('moveBodyEdges (C-132 (4): the batch document keeps the shown body top and bottom edges per section)', () => {
+  const docWith = (css: string) => {
+    const frame = document.createElement('iframe'); document.body.append(frame) // a document with a window, as the batch frame's
+    const d = frame.contentDocument!
+    const st = d.createElement('style'); st.textContent = css; d.head.append(st)
+    d.body.innerHTML = '<div class="er-box"><p>a</p></div><div class="er-box"><p>b</p></div>'
+    return d
+  }
+  const rules = (d: Document) => d.head.lastElementChild!.textContent!
+
+  it('moves the body vertical padding and border into each box and takes them off the body', () => {
+    const d = docWith('body { padding: 30px 10px 20px 70px; border-top: 2px solid rgb(255, 0, 0) }')
+    moveBodyEdges(d)
+    const css = rules(d)
+    expect(css).toContain('.er-box::before{content:"";display:block!important;box-sizing:content-box!important;margin:0!important;padding:0!important;border:0!important;height:30px!important;border-top:2px solid rgb(255, 0, 0)!important;}')
+    expect(css).toContain('.er-box::after{content:"";display:block!important;box-sizing:content-box!important;margin:0!important;padding:0!important;border:0!important;height:20px!important;}')
+    const cs = d.defaultView!.getComputedStyle(d.body)
+    expect([cs.paddingTop, cs.paddingBottom, cs.paddingLeft]).toEqual(['0px', '0px', '70px']) // sides: the batch CSS's job
+    expect(css).toContain('body{padding-top:0!important;padding-bottom:0!important;border-top:0!important;border-bottom:0!important}')
+  })
+
+  it('adds nothing for a body without vertical padding or border', () => {
+    const d = docWith('body { padding: 0 1em; margin: 8px }')
+    const n = d.head.children.length
+    moveBodyEdges(d)
+    expect(d.head.children.length).toBe(n)
   })
 })

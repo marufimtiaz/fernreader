@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import app.fernreader.EpubReaderApp
 import app.fernreader.core.epub.openFileSource
 import app.fernreader.core.epub.zip.ZipReader
+import app.fernreader.core.search.PdfIndexKey
 import app.fernreader.core.search.SearchIndexes
 import app.fernreader.core.search.ZipBookText
 import app.fernreader.core.search.PdfBookText
@@ -59,7 +60,7 @@ class SearchIndexWorker(context: Context, params: WorkerParameters) : CoroutineW
 private suspend fun finishIndex(indexes: SearchIndexes, pdf: PdfEngine, bookId: String, path: String) = withContext(kotlinx.coroutines.Dispatchers.IO) {
     val src = openFileSource(path)
     if (looksLikePdf(src)) {
-        val digest = try { PdfIdentity.parts(src).second } finally { src.close() }
+        val digest = try { PdfIndexKey.of(PdfIdentity.parts(src).second) } finally { src.close() } // C-132 (3)
         val doc = when (val r = pdf.open(path, priority = PdfPriority.BACKGROUND)) {
             is PdfOpenResult.Ok -> r.document
             else -> throw IOException("pdf did not open: $r")

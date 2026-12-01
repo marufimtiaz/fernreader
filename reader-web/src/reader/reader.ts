@@ -547,13 +547,13 @@ export class Reader {
       })
       view.addEventListener('draw-annotation', (e: CustomEvent) => {
         const value = e.detail.annotation?.value
-        if (value === this.search?.cfi) { e.detail.draw(Overlayer.outline, { color: SEARCH_COLOR, width: 2, radius: 3 }); return }
         const a = this.annotations.byValue(value)
         if (!a) return
         this.annotations.drawn(value, e.detail.range ?? null)
         const d = annotationDraw(a.style, a.color)
         if (d.kind === 'underline') e.detail.draw(taggedDraw(Overlayer.underline, a.id), { color: d.color, width: 2 })
         else e.detail.draw(taggedDraw(Overlayer.highlight, a.id), { color: d.color })
+        if (value === this.search?.cfi) this.drawSearch(view) // C-132 (2): the outline stays on top of a highlight of the hit
       })
       view.addEventListener('create-overlay', (e: CustomEvent) => {
         if (this.search && e.detail.index === this.search.index) this.drawSearch(view)
@@ -748,18 +748,29 @@ export class Reader {
     if (this.sessionId === sessionId && this.book === book) this.bridge.send({ v: 1, type: 'rangeText', sessionId, id, text })
   }
 
+  /**
+   * The search outline goes straight on the section's overlayer under its own key ([searchKey]), not through
+   * `addAnnotation`: foliate keys an annotation by its CFI, so a user highlight on exactly the hit's range and the outline
+   * replaced each other (C-132 (2)). The `foliate-search:` prefix keeps it out of foliate's tap hit test, as for its own search.
+   */
   private drawSearch(view: any) {
-    if (this.search) void view.addAnnotation({ value: this.search.cfi }).catch?.((e: unknown) => console.warn('search highlight failed', e))
+    const s = this.search
+    if (!s) return
+    void (async () => {
+      const { index, anchor } = await view.resolveNavigation(s.cfi)
+      if (this.search !== s || this.view !== view) return
+      const c = view.renderer.getContents?.().find((x: any) => x.index === index && x.overlayer)
+      if (!c) return // drawn when the section gets an overlayer (create-overlay)
+      c.overlayer.add(searchKey(s.cfi), c.doc ? anchor(c.doc) : anchor, taggedDraw(Overlayer.outline, SEARCH_TAG), SEARCH_DRAW)
+    })().catch((e: unknown) => console.warn('search highlight failed', e))
   }
 
   private clearSearch(view: any) {
     const s = this.search
     this.search = null
     if (!s) return
-    // foliate keys overlays by CFI: a user highlight on exactly the hit's range was drawn as the outline meanwhile and
-    // goes with it, so it is drawn again (F-061).
-    const own = this.annotations.byValue(s.cfi)
-    void Promise.resolve(view.deleteAnnotation({ value: s.cfi })).catch(() => {}).then(() => { if (own && this.view === view) this.drawAnnotation(view, own) })
+    // only the outline's own key: a user highlight on exactly the hit's range stays as it is (F-061, C-132 (2))
+    for (const c of view.renderer.getContents?.() ?? []) c.overlayer?.remove(searchKey(s.cfi))
   }
 
   /**
@@ -1187,6 +1198,12 @@ const MAX_TURNS = 3
  * highlight (those are fills or underlines, the user's orange included).
  */
 const SEARCH_COLOR = '#ff9800'
+/** The search outline (F-050): an outline, so a hit never looks like a user highlight (those are fills), on every theme. */
+const SEARCH_DRAW = { color: SEARCH_COLOR, width: 2, radius: 3 }
+/** The search outline's overlayer key, apart from the annotations' (their CFIs). */
+const searchKey = (cfi: string) => `foliate-search:${cfi}`
+/** `data-er-id` of the outline's drawing (`__readerTest.annotation(SEARCH_TAG)` finds it as it finds an annotation's). */
+const SEARCH_TAG = 'er-search'
 
 type Cmd = { kind: 'turn'; dir: 'next' | 'prev'; chapter?: boolean } | { kind: 'goTo'; target: string; id?: number } | { kind: 'fraction'; fraction: number; id?: number }
   | { kind: 'offset'; index: number; offset: number }

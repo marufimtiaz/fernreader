@@ -135,11 +135,12 @@ describe('determinism (C-131 (2): locators stay on the same text)', () => {
   it('the vendored converters are the recorded ones (an update is a locator migration: bump CONVERTER_VERSION)', () => {
     const h = (f: string) => createHash('sha256').update(readFileSync(resolve(__dirname, '../vendor/foliate-js', f))).digest('hex')
     expect(CONVERTER_VERSION).toBe(1)
-    expect(h('fb2.js')).toBe('09a7890bf191f1b6c6dd435fae2868b86c75e73e00731b0051c02f2a998a180a') // upstream, unmodified
+    expect(h('fb2.js')).toBe(FB2_SHA256) // upstream + the contents-label patch (documents unchanged: C-132 test below)
     expect(h('mobi.js')).toBe(MOBI_SHA256) // upstream + the per-section document type patch
   })
 })
 
+const FB2_SHA256 = 'b816e25e4bc32e12c2c3a09da72dddaece1b4b9fd0d41ca17bdc6d3e9375807e'
 const MOBI_SHA256 = '8607e63a53aef83c5abb0d483a8275675c5a6eada481c206d35e8270f074da81'
 
 describe('resources for the image viewer (C-120)', () => {
@@ -205,3 +206,40 @@ describe('saved positions and highlights resolve (foliate fake CFIs)', () => {
     expect(book.resolveCFI('epubcfi(/6/4!/4)').index).toBe(1)
   })
 })
+
+describe('FB2 contents labels (C-132 (1): local patch to fb2.js)', () => {
+  // titles of several <p> with no whitespace between them, an empty-line, inline markup, and the usual indented form
+  const MULTILINE = '<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" ' +
+    'xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Lines</book-title><lang>en</lang></title-info>' +
+    '<document-info><id>c132-lines</id></document-info></description><body><title><p>Book</p><p>Title</p></title>' +
+    '<section id="a"><title><p>Part One</p><p><emphasis>The</emphasis> Begin<strong>ning</strong></p></title><p>First.</p>' +
+    '<section id="b"><title><p>Chapter</p><empty-line/><p>One</p></title><p>Second.</p></section></section>' +
+    '<section id="c"><title>\n  <p>Spaced</p>\n  <p>Lines</p>\n</title><p>Third.</p></section></body></FictionBook>'
+  const openString = (s: string) => makeFB2(new NodeBlob([s]) as unknown as Blob)
+  const serialize = (d: Document) => new XMLSerializer().serializeToString(d)
+  const labels = (items: any[]): unknown[] => items.map(t => t.subitems ? [t.label, labels(t.subitems)] : t.label)
+
+  it('a multi-line title joins its lines with a space', async () => {
+    const book: any = await openString(MULTILINE)
+    expect(labels(book.toc)).toEqual(['Book Title', ['Part One The Beginning', ['Chapter One']], 'Spaced Lines'])
+    const gen: any = await openFb2('generated-fb2.fb2')
+    expect(gen.toc[0].label).toBe('The Generated Chronicle Ada Fernley') // <title><p>title</p><p>author</p></title>
+    expect(gen.toc[2].label).toBe('Chapter 1')
+  })
+
+  it('section documents are byte-identical to upstream fb2.js (locators unchanged)', async () => {
+    const now: Record<string, string[]> = {}
+    for (const [name, book] of [['multiline', await openString(MULTILINE)], ['generated-fb2.fb2', await openFb2('generated-fb2.fb2')],
+      ['generated-cp1251.fb2', await openFb2('generated-cp1251.fb2')]] as [string, any][]) {
+      now[name] = await Promise.all(book.sections.map(async (s: any) => sha(serialize(await s.createDocument())) + ':' + s.size))
+    }
+    expect(Object.fromEntries(Object.entries(now).map(([k, v]) => [k, sha(v.join('\n'))]))).toEqual(FB2_UPSTREAM_DOCUMENTS)
+  })
+})
+
+/** SHA-256 over each section's serialized createDocument() and size, made with upstream fb2.js before the C-132 patch. */
+const FB2_UPSTREAM_DOCUMENTS = {
+  'multiline': '264ceee89e2f0c1379df76005392bdab31b651b8be2aadcbc0ff6f501ddfa9b4',
+  'generated-fb2.fb2': '61b10ba6b5d322261aca482abf698c020fed0db0efdfa0b4febabd173dc7d420',
+  'generated-cp1251.fb2': 'd6ac1479fa4571f9aa9bb3b1b36a9e19d682d268e325ace4707ad8def696fdd9',
+}

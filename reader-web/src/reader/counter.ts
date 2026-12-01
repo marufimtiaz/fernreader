@@ -153,6 +153,35 @@ export function yieldToPage(): Promise<void> {
   const ric = g.requestIdleCallback
   return new Promise(r => { if (typeof ric === 'function') ric(() => r(), { timeout: IDLE_TIMEOUT_MS }); else setTimeout(r, 0) })
 }
+/**
+ * C-132 (4): in the shown section the body is a block inside the columns, so its top padding and border push the text
+ * down the first page (and its bottom ones follow the text); foliate's View counts the body's contents. The batch
+ * document's body holds every section box, so those edges would pad the whole document once instead. They are moved
+ * into each box as blocks before and after its content, and taken off the body. (Its side padding is the text margin
+ * the paginator sets, zeroed on both sides; C-082.) Without this, a book whose body has top padding (JLREQ: 2em)
+ * counted a section one page short wherever its text ended within that much of a page's end.
+ */
+export function moveBodyEdges(doc: Document): void {
+  const body = doc.body
+  const cs = body && doc.defaultView?.getComputedStyle(body)
+  if (!cs) return
+  const px = (v: string) => parseFloat(v) || 0
+  const edge = (side: 'top' | 'bottom') => {
+    const border = cs.getPropertyValue(`border-${side}-style`)
+    return { pad: px(cs.getPropertyValue(`padding-${side}`)),
+      border: border && border !== 'none' && border !== 'hidden' ? `${px(cs.getPropertyValue(`border-${side}-width`))}px ${border} ${cs.getPropertyValue(`border-${side}-color`)}` : '' }
+  }
+  const top = edge('top'), bottom = edge('bottom')
+  if (!top.pad && !top.border && !bottom.pad && !bottom.border) return
+  const block = (sel: string, e: { pad: number; border: string }, side: 'top' | 'bottom') =>
+    `.er-box::${sel}{content:"";display:block!important;box-sizing:content-box!important;margin:0!important;padding:0!important;border:0!important;` +
+    `height:${e.pad}px!important;${e.border ? `border-${side === 'top' ? 'top' : 'bottom'}:${e.border}!important;` : ''}}`
+  const style = doc.createElement('style')
+  style.textContent = block('before', top, 'top') + block('after', bottom, 'bottom') +
+    'body{padding-top:0!important;padding-bottom:0!important;border-top:0!important;border-bottom:0!important}'
+  ;(doc.head ?? doc.documentElement).append(style)
+}
+
 const imagesSettled = (doc: Document) => Promise.all([...doc.images].filter(i => !i.complete)
   .map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }) })))
 
@@ -303,7 +332,7 @@ export class PageCounter {
     const boxes = items.map(([i, d]) => `<div class="er-box" data-i="${i}">${d.body}</div>`)
     const html = `<!doctype html><html ${htmlAttrs}><head><meta charset="utf-8">
 <style>${styles[0]}</style>${first.head.join('')}<style>${styles[1]}</style><style>
-html,body{margin:0!important;padding:0!important}
+html{margin:0!important;padding:0!important}body{margin:0!important;padding-left:0!important;padding-right:0!important}
 .er-box{box-sizing:border-box!important;width:${width}px!important;height:${height}px!important;
  column-width:${Math.trunc(columnWidth)}px!important;column-gap:${gap}px!important;column-fill:auto!important;
  padding:0 ${gap / 2}px!important;overflow:hidden!important;overflow-wrap:break-word!important;
@@ -322,6 +351,7 @@ html,body{margin:0!important;padding:0!important}
       // C-082/C-088: each box holds one section's body, so its whole-content wrappers lose their fixed side margins
       // (auto ones stay) as on screen
       for (const box of doc.querySelectorAll('.er-box')) markWrappers(doc, box)
+      moveBodyEdges(doc) // C-132 (4): the body's top and bottom padding and border go inside each section box
       await Promise.all([doc.fonts?.ready, imagesSettled(doc)])
       await yieldToPage() // the batch document's layout (the measuring below forces it) is the largest single step
       if (!live()) return null

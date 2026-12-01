@@ -64,7 +64,8 @@ class PdfControllerTest {
     }
     private class FakeSearch : SearchPort {
         val ensured = mutableListOf<String>()
-        override fun ensureIndex(bookId: String, digest: String, sessionId: String) { ensured += sessionId }
+        val keys = mutableListOf<String>()
+        override fun ensureIndex(bookId: String, digest: String, sessionId: String) { ensured += sessionId; keys += digest }
         override fun search(bookId: String, digest: String, sessionId: String, query: app.fernreader.core.search.SearchQuery) =
             kotlinx.coroutines.flow.emptyFlow<app.fernreader.core.search.SearchUpdate>()
     }
@@ -113,6 +114,7 @@ class PdfControllerTest {
         pdf.events.emit(relocate(0)); pdf.events.emit(FromWeb.Painted(sessionId = SID)); advanceUntilIdle()
         assertFalse(c.state.value.loading)
         assertEquals(listOf(SID), search.ensured, "C-118 (5): a PDF's index starts after the open, as an EPUB's does")
+        assertEquals(listOf(app.fernreader.core.search.PdfIndexKey.of(DIGEST)), search.keys, "C-132 (3): keyed with the PDF text version")
     }
 
     @Test fun the_position_is_stored_as_a_pdf_locator_and_sent_back_on_reopen() = runTest(dispatcher) {

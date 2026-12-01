@@ -1,5 +1,6 @@
 package app.fernreader.core.search
 
+import app.fernreader.core.epub.text.ExtractedText
 import app.fernreader.core.epub.text.TextExtractor
 import app.fernreader.core.pdf.PdfDocument
 import app.fernreader.core.pdf.PdfLink
@@ -129,6 +130,31 @@ class PdfBookTextTest {
         // A real hyphen (upper case after the break) is not joined.
         assertTrue(hits("hy", "selfevident", whole = true).isEmpty())
         assertEquals(1, hits("hy", "evident", whole = true).size)
+    }
+
+    @Test fun an_index_built_before_the_hyphen_join_is_rebuilt_once_under_the_pdf_key() = runBlocking {
+        val pages = listOf("Filler.\r\nThe light\uFFFEhouse stood.")
+        // As built before C-118 part 5: PDFium's text with only the controls blanked, keyed by the bare content digest
+        val before = object : BookText {
+            override val sectionCount = 1
+            override fun section(index: Int) = PdfPageText.clean(pages[index]).let { ExtractedText(it, PdfPageText.segments(it), 0, IntArray(0)) }
+        }
+        val search = { key: String -> runBlocking { indexes.search("old", key, SearchQuery("lighthouse", true)).toList().flatMap { it.hits } } }
+        indexes.ensureBuilt("old", "d") { before }
+        withTimeout(30_000) { indexes.progress("old").first { it.complete } }
+        assertTrue(search("d").isEmpty(), "the old index does not have the joined word")
+
+        val key = PdfIndexKey.of("d")
+        assertEquals("d|pdftext:2", key)
+        var reads = 0
+        val now = object : BookText by PdfBookText(FakePdf(pages)) { override fun section(index: Int) = PdfBookText(FakePdf(pages)).section(index).also { reads++ } }
+        indexes.ensureBuilt("old", key) { now }
+        withTimeout(30_000) { indexes.progress("old").first { it.complete && reads == 1 } }
+        assertEquals(1, search(key).size, "rebuilt: the hyphen-joined word is found")
+        indexes.ensureBuilt("old", key) { now } // a later open: the index is current and is left alone
+        kotlinx.coroutines.delay(200)
+        assertEquals(1, reads, "rebuilt once")
+        assertEquals(1, search(key).size)
     }
 
     @Test fun a_phrase_matches_across_a_line_break() {
